@@ -377,6 +377,67 @@ app "Surface Touch" {
       }
     }
 
+    // Prozessor & Kuehlung
+    Box {
+      fill: width
+      background: alpha(surface, 0.75)
+      border: 1
+      borderColor: border
+      radius: 14
+      padding: 14
+
+      Column {
+        gap: 10
+        Text { text: "PROZESSOR & ÜBERHITZUNGSSCHUTZ"; style: label; color: accent; bold: true }
+
+        Row {
+          fill: width
+          gap: 6
+          Button {
+            text: "Kühl (Turbo aus)"
+            color: green
+            weight: 1
+            onTap: {
+              msg = "Aktiviere Kühl-Modus (Sparprofil + Intel Turbo aus)..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set power-saver && echo 1 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Kühl-Modus aktiv! Profil:' && powerprofilesctl get && echo 'CPU-Temp (mC):' && cat /sys/class/thermal/thermal_zone5/temp\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Kühl-Modus")
+            }
+          }
+          Button {
+            text: "Ausgewogen"
+            color: accent
+            weight: 1
+            onTap: {
+              msg = "Setze Surface auf Ausgewogen..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set balanced && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Ausgewogen (Turbo an)'\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Balanced")
+            }
+          }
+        }
+
+        Row {
+          fill: width
+          gap: 6
+          Button {
+            text: "Leistung"
+            color: red
+            weight: 1
+            onTap: {
+              msg = "Setze Surface auf volle Leistung..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set performance && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Leistung (Turbo an)'\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Leistung")
+            }
+          }
+          Button {
+            text: "Temp prüfen"
+            color: muted
+            weight: 1
+            onTap: {
+              msg = "Lese CPU-Temperatur und Takt vom Surface..."
+              terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo 'Profil:' \\$(powerprofilesctl get); echo 'thermald:' \\$(systemctl is-active thermald); echo 'Turbo aus (1=aus, 0=an):' \\$(cat /sys/devices/system/cpu/intel_pstate/no_turbo); for z in /sys/class/thermal/thermal_zone*; do t=\\$(cat \\$z/type 2>/dev/null); v=\\$(cat \\$z/temp 2>/dev/null); echo \\\"\\$t: \\$((v/1000)) C\\\"; done\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Temp")
+            }
+          }
+        }
+      }
+    }
+
     // WLAN, Bluetooth & Standby Fixes
     Box {
       fill: width
