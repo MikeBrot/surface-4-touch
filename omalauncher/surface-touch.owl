@@ -1,0 +1,270 @@
+app "Surface Touch" {
+  meta {
+    owl: 23
+    description: "Überwacht und steuert das Surface Pro 4 (Kernel, iptsd, Touchscreen & SSH-Fernsteuerung) im WLAN"
+    version: "1.1.0"
+    license: "MIT"
+    category: "system"
+  }
+
+  title: "Surface Touch"
+
+  state host = "192.168.1.100" persist
+  state port = "8799" persist
+  state sshUser = "user" persist
+  state editHost = ""
+  state editUser = ""
+  state editing = false
+  state msg = "Bereit für WLAN-Monitor & SSH-Steuerung"
+
+  source st = cmd("curl -sf --max-time 2 http://${sh(host)}:${sh(port)}/status 2>/dev/null || echo '{\"online\":false}'") json every 5s
+
+  let online = st != null && st.online == true
+  let touchOk = online && st.touchOk == true
+  let surfaceKernel = online && st.isSurfaceKernel == true
+  let iptsdOk = online && st.iptsdActive == true
+  let touchFound = online && st.touchFound == true
+  let devices = online ? (st.touchDevices ?? []) : []
+
+  Column {
+    fill: true
+    padding: [16, 14]
+    gap: 12
+    scroll: true
+
+    Box {
+      fill: width
+      background: alpha(surface, 0.9)
+      border: 1
+      borderColor: touchOk ? green : (online ? yellow : red)
+      radius: 14
+      padding: 14
+
+      Column {
+        gap: 6
+        Row {
+          fill: width
+          justify: spaceBetween
+          align: center
+          Text { text: "Surface Pro 4 Touch"; style: title; color: foreground; weight: 1 }
+          Text {
+            text: touchOk ? "TOUCH OK" : (online ? "PRÜFEN" : "OFFLINE")
+            style: label
+            bold: true
+            color: touchOk ? green : (online ? yellow : red)
+          }
+        }
+        Text {
+          text: online
+            ? "Verbunden mit ${st.hostname ?? host} (${sshUser}@${host})"
+            : "Keine Antwort von ${host}:${port} — Monitor auf dem Surface starten"
+          style: small
+          color: muted
+        }
+        Text { text: msg; style: small; color: accent }
+      }
+    }
+
+    Box {
+      fill: width
+      background: alpha(surface, 0.75)
+      border: 1
+      borderColor: border
+      radius: 14
+      padding: 14
+
+      Column {
+        gap: 8
+        Text { text: "LIVE-STATUS"; style: label; color: accent; bold: true }
+
+        Row {
+          fill: width
+          justify: spaceBetween
+          Text { text: "Kernel"; style: body; color: muted }
+          Text {
+            text: online ? (st.kernel ?? "unbekannt") : "—"
+            style: body
+            bold: true
+            color: surfaceKernel ? green : (online ? red : muted)
+          }
+        }
+
+        Row {
+          fill: width
+          justify: spaceBetween
+          Text { text: "Touch-Dienst (iptsd)"; style: body; color: muted }
+          Text {
+            text: online ? (iptsdOk ? "Aktiv" : (st.iptsdStatus ?? "Aus")) : "—"
+            style: body
+            bold: true
+            color: iptsdOk ? green : (online ? red : muted)
+          }
+        }
+
+        Row {
+          fill: width
+          justify: spaceBetween
+          Text { text: "Touchscreen-Gerät"; style: body; color: muted }
+          Text {
+            text: online ? (touchFound ? "Erkannt (${len(devices)})" : "Nicht gefunden") : "—"
+            style: body
+            bold: true
+            color: touchFound ? green : (online ? red : muted)
+          }
+        }
+      }
+    }
+
+    Box {
+      fill: width
+      background: alpha(surface, 0.75)
+      border: 1
+      borderColor: border
+      radius: 14
+      padding: 14
+
+      Column {
+        gap: 10
+        Text { text: "SURFACE FERNSTEUERUNG (SSH)"; style: label; color: accent; bold: true }
+
+        Row {
+          fill: width
+          gap: 8
+          Button {
+            text: "Touch reparieren"
+            color: green
+            weight: 1
+            onTap: {
+              msg = "Starte Touchscreen-Reparatur auf dem Surface..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'bash ~/Downloads/fix-surface-touch.sh --auto'; echo ''; read -p 'Enter zum Schliessen...'", "Surface Reparatur")
+            }
+          }
+          Button {
+            text: "Menü öffnen"
+            color: accent
+            weight: 1
+            onTap: {
+              msg = "Öffne Einstellungsmenü auf dem Surface..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'bash ~/Downloads/fix-surface-touch.sh'", "Surface Menü")
+            }
+          }
+        }
+
+        Row {
+          fill: width
+          gap: 8
+          Button {
+            text: "iptsd Neustart"
+            color: yellow
+            weight: 1
+            onTap: {
+              msg = "Starte iptsd auf dem Surface neu..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo systemctl restart iptsd && systemctl --no-pager status iptsd'; echo ''; read -p 'Enter zum Schliessen...'", "Surface iptsd")
+            }
+          }
+          Button {
+            text: "Surface Shell"
+            color: muted
+            weight: 1
+            onTap: {
+              msg = "Öffne SSH-Shell auf ${sshUser}@${host}..."
+              terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)}", "Surface SSH")
+            }
+          }
+        }
+
+        Row {
+          fill: width
+          gap: 8
+          Button {
+            text: "Antigravity am Surface"
+            color: accent
+            weight: 1
+            onTap: {
+              msg = "Starte Antigravity auf dem Surface..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'agy'", "Surface AGY")
+            }
+          }
+          Button {
+            text: "Neustart"
+            color: red
+            onTap: {
+              msg = "Starte Surface neu..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo reboot'", "Surface Reboot")
+            }
+          }
+        }
+      }
+    }
+
+    Box {
+      fill: width
+      background: alpha(surface, 0.75)
+      border: 1
+      borderColor: border
+      radius: 14
+      padding: 14
+
+      Column {
+        gap: 8
+        Text { text: "VERBINDUNG (${sshUser}@${host})"; style: label; color: accent; bold: true }
+        if editing {
+          Input {
+            fill: width
+            text: editHost
+            placeholder: "Surface IP (z. B. 192.168.1.100)"
+            onChange: editHost = value
+          }
+          Input {
+            fill: width
+            text: editUser
+            placeholder: "Linux-Benutzername auf dem Surface"
+            onChange: editUser = value
+          }
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: "Speichern"
+              color: green
+              weight: 1
+              onTap: {
+                if trim(editHost) != "" { host = trim(editHost) }
+                if trim(editUser) != "" { sshUser = trim(editUser) }
+                editing = false
+                msg = "Gespeichert: ${sshUser}@${host}"
+                refresh()
+              }
+            }
+            Button {
+              text: "Abbrechen"
+              color: muted
+              weight: 1
+              onTap: editing = false
+            }
+          }
+        } else {
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: "IP / Benutzer ändern"
+              color: accent
+              weight: 1
+              onTap: {
+                editHost = host
+                editUser = sshUser
+                editing = true
+              }
+            }
+            Button {
+              text: "Aktualisieren"
+              color: green
+              onTap: refresh()
+            }
+          }
+        }
+      }
+    }
+  }
+}
