@@ -1,47 +1,51 @@
-# Surface 4 Touch (Omarchy / Arch Linux + Omalauncher)
+# Surface 4 Touch – All-in-One Toolkit (Omarchy / Arch Linux + Omalauncher)
 
-All-in-One Touchscreen-Steuerung, System-Optimierung, Desktop-Widget und Omalauncher-Homescreen-Widget für das Microsoft Surface Pro 4 (Intel IPTS / iTouch) unter Omarchy / Arch Linux.
+Komplettes All-in-One Paket für das **Microsoft Surface Pro 4** unter **Omarchy / Arch Linux**: Touchscreen-Reparatur, Boot-Standard, Marvell WLAN/Bluetooth- & Standby-Fix, Bluetooth-Audio Anti-Stottern, CPU-Kühlung & Auto-Governor, Desktop-Kontrollzentrum mit Omarchy Tray-Icon sowie Fernsteuerung per **Omalauncher** vom Smartphone.
 
-## Funktionen
+> **Alle dokumentierten Problemlösungen & Hintergründe:** siehe [`docs/PROBLEMLOESUNGEN.md`](docs/PROBLEMLOESUNGEN.md).
 
-### Omalauncher Homescreen-Widget (`omalauncher/surface-touch.owl`)
-- **Live-Kachel & Problem-Übersicht:** Zeigt Touch-Status, CPU-Temperatur, Akkustand, erkannte Probleme und Installations-Status aller Fixes & Dienste auf einen Blick.
-- **Supermenü:** Spiegelt das deutsche Omarchy `Super+Space` Menü inkl. Live-Suche, Live-Vorschau und direkter Synchronisation mit dem Menü auf dem Surface.
-- **Pad & Game:** Virtuelles Touchpad (mit AN/AUS-Schalter, 2x/4x/6x Tempo, Klick/Scroll, Tastatur- & Prompt-Eingabe) sowie Gaming-Controller (Aim-Pad + WASD/Aktionen).
-- **Files (SFTP) & Term:** Integrierter Dateibrowser mit Speicherbalken, USB-Schnellzugriff, Datei-Transfer Handy ↔ Surface sowie eingebettete SSH-Konsole.
-- **KI-Agent Prompt:** Direktes Senden von Prompts an `agy`, `claude` oder `opencode` auf dem Surface.
-- **Touch-Fokus & Profile:** Presets (*Finger grob*, *Fokus*, *Standard*, *Sensibel*) sowie Schieberegler für `iptsd` (Anti-Wackel, Fingerspitzen-Filter, Schwellenwerte, Handballen- & Stift-Sperre).
-- **CPU, Kühlung & Akku:** Leistungsprofile, Intel Turbo Boost, `max_perf_pct` Prozent-Limit, CPU-Governor (`powersave`/`performance`), automatische Temperatur- & Governor-Regelung (`surface-auto-cool`), Akku-Gesundheit, Zyklen und Ladelimit-Warnung.
-- **WLAN, Bluetooth & USB:** Marvell WLAN/BT-Fix, Standby-Wake-Hook, Bluetooth-Audio Anti-Stottern (PipeWire/WirePlumber Puffer + Dienst-Priorität), USB-Auswurf und WLAN/USB-Tethering-Umschaltung.
-
-### Surface Desktop-Widget & Omarchy Tray-Plugin (`desktop/`)
-- `desktop/surface-touch-widget.py` – Frei skalierbares Desktop-Kontrollzentrum für Hyprland/Omarchy mit Touch-, CPU-, Akku- und Menü-Steuerung.
-- `desktop/omarchy-plugin/` – Natives Omarchy Bar-Tray-Icon zum Ein-/Ausblenden des Widgets.
-- `desktop/surface-input-daemon.py` – Eingabe-Daemon für Touchpad-, Tastatur- und Gamepad-Steuerung.
-
-### Skripte (`scripts/`)
-- `scripts/fix-surface-touch.sh` – Interaktive Touchscreen-Reparatur (`linux-surface`, `iptsd`, Bootloader, WLAN-Monitor auf Port 8799).
-- `scripts/surface-boot-default.sh` – Setzt `linux-surface` als Standard-Eintrag in Limine (Omarchy-Standard bleibt wählbar).
-- `scripts/install-auto-cool.sh` – Installiert den `surface-auto-cool` Systemdienst für automatische Temperatur- und Governor-Regelung.
-- `scripts/surface-bt-audio-fix.sh` & `scripts/surface-audio-priority.sh` – Vergrößert PipeWire/Bluetooth-Audiopuffer und priorisiert Audio dauerhaft gegen Stottern.
-- `scripts/surface-diag.sh`, `scripts/surface-remote.py`, `scripts/surface-omarchy-menu.py`, `scripts/surface-omarchy-action.sh`, `scripts/surface-ls.py`, `scripts/surface-transfer.sh`, `scripts/surface-ask-agent.sh`, `scripts/surface-find-usb.py`, `scripts/surface-ssh-shell.sh` – Hilfsskripte für das Omalauncher-Widget (`/usr/local/bin/`).
-- `scripts/surface-ssh-einrichten.sh` & `scripts/surface-port-freigeben.sh` – SSH- und Firewall-Setup (`ufw`).
-
-## Schnellstart
+## Schnellstart (All-in-One)
 
 ### 1. Auf dem Surface Pro 4 (Omarchy / Arch Linux)
 
 ```bash
 git clone https://github.com/MikeBrot/surface-4-touch.git
 cd surface-4-touch
-bash scripts/fix-surface-touch.sh
+bash install-surface.sh
 ```
 
-Im Menü `1` wählen (oder `bash scripts/fix-surface-touch.sh --auto`), danach neu starten und im Boot-Menü `linux-surface` wählen. Optional danach `sudo bash scripts/surface-boot-default.sh` ausführen.
+Für die vollautomatische Einrichtung aller Fixes auf einmal:
 
-### 2. Auf dem Handy (Omalauncher)
+```bash
+bash install-surface.sh --all
+```
 
-`omalauncher/surface-touch.owl` nach `~/.config/omalauncher/widgets/` kopieren und die Hilfsskripte aus `scripts/` ausführbar nach `/usr/local/bin/` legen (ohne Dateiendung). Anschließend im Widget unter **IP / Benutzer ändern** die LAN-IP und den Benutzernamen des Surface eintragen.
+Danach einmal neu starten – der `linux-surface` Kernel bootet automatisch (der normale Omarchy-Kernel bleibt als Auswahl im Limine-Menü erhalten).
+
+### 2. Auf dem Smartphone (Omalauncher)
+
+```bash
+git clone https://github.com/MikeBrot/surface-4-touch.git
+cd surface-4-touch
+bash install-phone.sh
+```
+
+Danach das Widget **Surface Touch** auf dem Homescreen öffnen und ganz unten unter **IP / Benutzer ändern** die LAN-IP und den Benutzernamen des Surface eintragen.
+
+## Enthaltene Lösungen & Komponenten
+
+- **Dokumentation (`docs/PROBLEMLOESUNGEN.md`)** – Vollständige Übersicht aller Surface Pro 4 Probleme unter Omarchy/Linux (Touch/IPTS, Limine-Boot, Touch-Fokus, Marvell WLAN/BT & Standby-Wake, Bluetooth-Audio Stottern, CPU-Hitze/Throttling/Governor, Akku-Ladelimit, Touchpad-Backlog, Supermenü-Sync).
+- **All-in-One Installer** – `install-surface.sh` (für das Surface Pro 4) und `install-phone.sh` (für Omalauncher).
+- **Omalauncher Homescreen-Widget (`omalauncher/surface-touch.owl`)** – Live-Kachel, Problem- & Installations-Übersicht, echtes deutsches Omarchy **Supermenü** mit Live-Sync & Vorschau, **Pad** & **Game** Controller, **Files** (SFTP-Dateibrowser + Speicher + USB), **Term** (SSH), **KI-Agent Prompt** (`agy`/`claude`/`opencode`), Touch-Profile, CPU-Kühlung, Akku-Monitor und WLAN/USB-Tethering.
+- **Surface Desktop-Widget & Omarchy Tray-Plugin (`desktop/`)** – Frei skalierbares Kontrollzentrum (`desktop/surface-touch-widget.py`), natives Bar-Tray-Icon (`desktop/omarchy-plugin/`), Input-Daemon (`desktop/surface-input-daemon.py`) und Systemd-User-Units (`desktop/systemd/`).
+- **Einzel-Skripte (`scripts/`)**:
+  - `fix-surface-touch.sh` – `linux-surface` Kernel, `iptsd`, Bootloader & WLAN-Status-Monitor (Port 8799)
+  - `surface-boot-default.sh` – `linux-surface` als Limine-Standard setzen
+  - `surface-marvell-wake-fix.sh` – Marvell WLAN/BT Kernel-Optionen, NetworkManager & Standby-Wake-Hook
+  - `surface-bt-audio-fix.sh` & `surface-audio-priority.sh` – PipeWire/WirePlumber Puffer & Audio-Priorisierung gegen Stottern
+  - `install-auto-cool.sh` – Automatische CPU-Kühlung (Turbo/Profil) & optionaler Auto-Governor
+  - `surface-ssh-einrichten.sh` & `surface-port-freigeben.sh` – SSH- und `ufw`-Firewall-Einrichtung
+  - `surface-diag.sh`, `surface-remote.py`, `surface-omarchy-menu.py`, `surface-omarchy-action.sh`, `surface-ls.py`, `surface-transfer.sh`, `surface-ask-agent.sh`, `surface-find-usb.py`, `surface-ssh-shell.sh` – Hilfsskripte für Omalauncher
 
 ## Lizenz
 

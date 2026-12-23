@@ -1,0 +1,6 @@
+[Unit]
+Description=Lower CPU/IO priority of background STT & visualizer for smooth Bluetooth audio
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/surface-audio-priority
