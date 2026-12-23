@@ -25,6 +25,9 @@ widget "Surface Touch" {
   state kbText = ""
   state agentName = "agy" persist
   state agentPrompt = ""
+  state remoteDir = "/home/user" persist
+  state fileMsg = "Tippen: Ordner öffnen oder Datei aufs Handy laden"
+  state xferOut = null
   state padAccX = 0
   state padAccY = 0
   state padSens = 2
@@ -66,7 +69,15 @@ widget "Surface Touch" {
   state autoCoolTemp = 75 persist
   state cpuMaxPct = 100 persist
 
+  on xferOut {
+    if xferOut != null && trim(xferOut) != "" {
+      fileMsg = trim(xferOut)
+      refresh()
+    }
+  }
+
   source st = cmd("curl -sf --max-time 2 http://${sh(host)}:${sh(port)}/status 2>/dev/null || echo '{\"online\":false}'") json every 5s
+  source surfFiles = cmd("/usr/local/bin/surface-ls ${sh(sshUser)} ${sh(host)} ${sh(remoteDir)}") json every 15s
   source diag = cmd("ssh -i /root/.ssh/surface_ed25519 -o BatchMode=yes -o ConnectTimeout=2 ${sh(sshUser)}@${sh(host)} \"python3 -c 'import json,os,subprocess; run=lambda c: subprocess.run(c,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=2).stdout.strip(); rd=lambda p,d=\\\"\\\": open(p).read().strip() if os.path.exists(p) else d; t=int(rd(\\\"/sys/class/thermal/thermal_zone5/temp\\\",\\\"0\\\"))//1000; nt=rd(\\\"/sys/devices/system/cpu/intel_pstate/no_turbo\\\",\\\"0\\\"); cap=int(rd(\\\"/sys/class/power_supply/BAT1/capacity\\\",\\\"0\\\")); bst=rd(\\\"/sys/class/power_supply/BAT1/status\\\",\\\"Unknown\\\"); ac=rd(\\\"/sys/class/power_supply/ADP1/online\\\",\\\"0\\\")==\\\"1\\\"; pw=round(int(rd(\\\"/sys/class/power_supply/BAT1/power_now\\\",\\\"0\\\"))/1000000,1); ef=int(rd(\\\"/sys/class/power_supply/BAT1/energy_full\\\",\\\"0\\\")); ed=int(rd(\\\"/sys/class/power_supply/BAT1/energy_full_design\\\",\\\"1\\\")); cyc=int(rd(\\\"/sys/class/power_supply/BAT1/cycle_count\\\",\\\"0\\\")); hp=round(ef*100/ed) if ed>0 else 0; ssid=run([\\\"nmcli\\\",\\\"-t\\\",\\\"-f\\\",\\\"active,ssid\\\",\\\"dev\\\",\\\"wifi\\\"]) ; ssid=next((l.split(\\\":\\\",1)[1] for l in ssid.splitlines() if l.startswith(\\\"yes:\\\")),\\\"\\\"); btd=[l.split(\\\" \\\",2)[2] for l in run([\\\"bluetoothctl\\\",\\\"devices\\\",\\\"Connected\\\"]).splitlines() if len(l.split(\\\" \\\",2))>=3]; usbs=[l.strip() for l in run([\\\"lsblk\\\",\\\"-ndo\\\",\\\"NAME,SIZE,TRAN,MODEL\\\"]).splitlines() if \\\" usb \\\" in \\\" \\\"+l+\\\" \\\"]; print(json.dumps({\\\"ok\\\":True,\\\"tempC\\\":t,\\\"turboOn\\\":nt==\\\"0\\\",\\\"profile\\\":run([\\\"powerprofilesctl\\\",\\\"get\\\"]),\\\"thermald\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"thermald\\\"])==\\\"active\\\",\\\"bt\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"bluetooth\\\"])==\\\"active\\\",\\\"marvellFix\\\":os.path.exists(\\\"/etc/modprobe.d/surface-marvell.conf\\\"),\\\"wakeHook\\\":os.path.exists(\\\"/usr/lib/systemd/system-sleep/surface-resume.sh\\\"),\\\"wifiPs\\\":\\\"on\\\" in run([\\\"iw\\\",\\\"dev\\\",\\\"wlp1s0\\\",\\\"get\\\",\\\"power_save\\\"]),\\\"batPct\\\":cap,\\\"batStatus\\\":bst,\\\"acOnline\\\":ac,\\\"powerW\\\":pw,\\\"batHealth\\\":hp,\\\"batCycles\\\":cyc,\\\"ssid\\\":ssid,\\\"btDevs\\\":btd[:4],\\\"usbDisks\\\":usbs[:4]}))'\" 2>/dev/null || echo '{\"ok\":false}'") json every 10s
 
   let online = st != null && st.online == true
@@ -93,6 +104,8 @@ widget "Surface Touch" {
   let wifiSsid = diagOk ? (diag.ssid ?? "") : ""
   let btDevs = diagOk ? (diag.btDevs ?? []) : []
   let usbDisks = diagOk ? (diag.usbDisks ?? []) : []
+  let fileItems = (surfFiles != null && surfFiles.ok == true) ? (surfFiles.items ?? []) : []
+  let fileParent = (surfFiles != null && surfFiles.parent != null) ? surfFiles.parent : "/home/user"
   let batLimitReached = diagOk && chargeAlertOn && acOnline && batPct >= int(chargeLimit)
   let batLow = diagOk && !acOnline && batPct > 0 && batPct <= 20
   let issueCount = (online ? 0 : 1) + (online && !surfaceKernel ? 1 : 0) + (online && !iptsdOk ? 1 : 0) + (online && !touchFound ? 1 : 0) + (tempHigh ? 1 : 0) + (btBad ? 1 : 0) + (thermaldBad ? 1 : 0) + (marvellMissing ? 1 : 0) + (wakeMissing ? 1 : 0) + (wifiPsOn ? 1 : 0) + (batLimitReached ? 1 : 0) + (batLow ? 1 : 0)
@@ -167,10 +180,10 @@ widget "Surface Touch" {
       padding: [12, 10]
       gap: 10
 
-      // Top 4-Tab Switcher
+      // Top 5-Tab Switcher
       Row {
         fill: width
-        gap: 5
+        gap: 4
         Button {
           text: "Status"
           color: activeTab == "status" ? accent : muted
@@ -196,6 +209,15 @@ widget "Surface Touch" {
           }
         }
         Button {
+          text: "Files"
+          color: activeTab == "files" ? yellow : muted
+          weight: 1
+          onTap: {
+            activeTab = "files"
+            refresh()
+          }
+        }
+        Button {
           text: "Term"
           color: activeTab == "term" ? accent : muted
           weight: 1
@@ -218,6 +240,111 @@ widget "Surface Touch" {
           Terminal {
             fill: true
             command: "/usr/local/bin/surface-ssh-shell"
+          }
+        }
+      } else if activeTab == "files" {
+        Column {
+          fill: true
+          weight: 1
+          gap: 8
+
+          Box {
+            fill: width
+            background: alpha(surface, 0.85)
+            border: 1
+            borderColor: yellow
+            radius: 12
+            padding: 10
+
+            Column {
+              gap: 6
+              Text { text: "SURFACE DATEIEN (SFTP)"; style: label; color: yellow; bold: true }
+              Text { text: remoteDir; style: small; color: foreground; maxLines: 1 }
+              Text { text: fileMsg; style: small; color: accent; maxLines: 2 }
+
+              Row {
+                fill: width
+                gap: 5
+                Button {
+                  text: "↑ Hoch"
+                  color: muted
+                  onTap: { remoteDir = fileParent; refresh() }
+                }
+                Button {
+                  text: "Home"
+                  color: muted
+                  onTap: { remoteDir = "/home/${sshUser}"; refresh() }
+                }
+                Button {
+                  text: "Downl."
+                  color: muted
+                  onTap: { remoteDir = "/home/${sshUser}/Downloads"; refresh() }
+                }
+                Button {
+                  text: "Senden ↑"
+                  color: green
+                  weight: 1
+                  onTap: {
+                    fileMsg = "Wähle Datei am Handy zum Hochladen..."
+                    xferOut = run("/usr/local/bin/surface-transfer put ${sh(sshUser)} ${sh(host)} ${sh(remoteDir)}")
+                  }
+                }
+              }
+            }
+          }
+
+          Column {
+            lazy: true
+            fill: true
+            weight: 1
+            gap: 6
+            onPull: refresh()
+
+            for f in fileItems key f.path {
+              Box {
+                fill: width
+                background: alpha(surface, 0.72)
+                border: 1
+                borderColor: f.dir ? alpha(yellow, 0.45) : border
+                radius: 10
+                padding: [10, 9]
+                onTap: {
+                  if f.dir {
+                    remoteDir = f.path
+                    refresh()
+                  } else {
+                    fileMsg = "Lade ${f.name} herunter..."
+                    xferOut = run("/usr/local/bin/surface-transfer get ${sh(sshUser)} ${sh(host)} ${sh(f.path)}")
+                  }
+                }
+                Row {
+                  fill: width
+                  align: center
+                  gap: 8
+                  Text {
+                    text: f.dir ? "📁" : "📄"
+                    style: body
+                  }
+                  Text {
+                    text: f.name
+                    style: body
+                    color: f.dir ? yellow : foreground
+                    bold: f.dir
+                    weight: 1
+                    maxLines: 1
+                  }
+                  Text {
+                    text: f.dir ? "›" : (f.size ?? "")
+                    style: small
+                    color: muted
+                  }
+                }
+              }
+            }
+
+            if len(fileItems) == 0 {
+              Text { text: "Ordner ist leer oder Surface offline."; style: small; color: muted; padding: 12 }
+            }
           }
         }
       } else if activeTab == "game" {
