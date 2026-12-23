@@ -13,12 +13,31 @@ widget "Surface Touch" {
   minSize: 2x2
 
   state host = "192.168.1.100" persist
+  state wifiHost = "192.168.1.100" persist
   state port = "8799" persist
   state sshUser = "user" persist
+  state connMode = "WLAN" persist
+  state usbScanOut = null
   state editHost = ""
   state editUser = ""
   state editing = false
   state msg = "Bereit für Touch-Steuerung"
+
+  on usbScanOut {
+    if usbScanOut != null {
+      let res = trim(usbScanOut)
+      if res != "" && res != "NO_USB_TETHER" && res != "NOT_FOUND" {
+        host = res
+        connMode = "USB"
+        msg = "USB-Tethering verbunden: ${res}"
+        refresh()
+      } else if res == "NO_USB_TETHER" {
+        msg = "Kein USB-Tethering aktiv — erst am Handy in den Einstellungen einschalten"
+      } else {
+        msg = "Surface über USB nicht gefunden — kurz warten und erneut tippen"
+      }
+    }
+  }
 
   // Touch-Einstellungen (persisted)
   state actThresh = 24 persist
@@ -868,7 +887,33 @@ widget "Surface Touch" {
 
         Column {
           gap: 8
-          Text { text: "VERBINDUNG (${sshUser}@${host})"; style: label; color: accent; bold: true }
+          Text { text: "VERBINDUNG: ${connMode} (${sshUser}@${host})"; style: label; color: accent; bold: true }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: connMode == "WLAN" ? "● WLAN" : "WLAN"
+              color: connMode == "WLAN" ? green : muted
+              weight: 1
+              onTap: {
+                host = wifiHost
+                connMode = "WLAN"
+                msg = "Gewechselt auf WLAN (${wifiHost})"
+                refresh()
+              }
+            }
+            Button {
+              text: connMode == "USB" ? "● USB-Tethering" : "USB-Tethering"
+              color: connMode == "USB" ? green : accent
+              weight: 1
+              onTap: {
+                msg = "Suche Surface über USB-Tethering..."
+                usbScanOut = run("/usr/local/bin/surface-find-usb")
+              }
+            }
+          }
+
           if editing {
             Input {
               fill: width
@@ -890,7 +935,10 @@ widget "Surface Touch" {
                 color: green
                 weight: 1
                 onTap: {
-                  if trim(editHost) != "" { host = trim(editHost) }
+                  if trim(editHost) != "" {
+                    host = trim(editHost)
+                    if connMode == "WLAN" { wifiHost = host }
+                  }
                   if trim(editUser) != "" { sshUser = trim(editUser) }
                   editing = false
                   msg = "Gespeichert: ${sshUser}@${host}"
