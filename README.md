@@ -2,7 +2,9 @@
 
 Komplettes All-in-One Paket für das **Microsoft Surface Pro 4** unter **Omarchy / Arch Linux**: Touchscreen-Reparatur, Boot-Standard, Marvell WLAN/Bluetooth- & Standby-Fix, Bluetooth-Audio Anti-Stottern, CPU-Kühlung & Auto-Governor, Desktop-Kontrollzentrum mit Omarchy Tray-Icon sowie Fernsteuerung per **Omalauncher** vom Smartphone.
 
-> **Alle dokumentierten Problemlösungen & Hintergründe:** siehe [`docs/PROBLEMLOESUNGEN.md`](docs/PROBLEMLOESUNGEN.md).
+> **Dokumentation:**
+> - **Bedienungsanleitung (Einrichtung & alle Funktionen):** [`docs/BEDIENUNGSANLEITUNG.md`](docs/BEDIENUNGSANLEITUNG.md)
+> - **Alle Problemlösungen & Hintergründe:** [`docs/PROBLEMLOESUNGEN.md`](docs/PROBLEMLOESUNGEN.md)
 
 ## Schnellstart (All-in-One)
 
