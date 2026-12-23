@@ -23,6 +23,8 @@ widget "Surface Touch" {
   state editing = false
   state activeTab = "status"
   state kbText = ""
+  state agentName = "agy" persist
+  state agentPrompt = ""
   state padAccX = 0
   state padAccY = 0
   state padSens = 2
@@ -786,6 +788,82 @@ widget "Surface Touch" {
                 : "• Touch, Kernel und Dienst laufen einwandfrei"
               style: small
               color: green
+            }
+          }
+        }
+      }
+
+      // KI-Agent Prompt fuer das Surface
+      Box {
+        fill: width
+        background: alpha(surface, 0.8)
+        border: 1
+        borderColor: accent
+        radius: 14
+        padding: 14
+
+        Column {
+          gap: 8
+          Row {
+            fill: width
+            justify: spaceBetween
+            align: center
+            Text { text: "SURFACE KI-AGENT PROMPT"; style: label; color: accent; bold: true }
+            Text { text: agentName; style: small; color: green; bold: true }
+          }
+
+          Row {
+            fill: width
+            gap: 6
+            Button {
+              text: "Antigravity"
+              color: agentName == "agy" ? accent : muted
+              weight: 1
+              onTap: agentName = "agy"
+            }
+            Button {
+              text: "Claude"
+              color: agentName == "claude" ? accent : muted
+              weight: 1
+              onTap: agentName = "claude"
+            }
+            Button {
+              text: "OpenCode"
+              color: agentName == "opencode" ? accent : muted
+              weight: 1
+              onTap: agentName = "opencode"
+            }
+          }
+
+          Input {
+            fill: width
+            text: agentPrompt
+            placeholder: "Prompt an ${agentName} auf dem Surface..."
+            lines: 3
+            onChange: agentPrompt = value
+          }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: "An Agent senden"
+              color: green
+              weight: 1
+              onTap: {
+                let p = trim(agentPrompt)
+                agentPrompt = ""
+                msg = "Sende Prompt an ${agentName} auf dem Surface..."
+                terminal("/usr/local/bin/surface-ask-agent ${sh(sshUser)} ${sh(host)} ${sh(agentName)} ${sh(p)}", "Surface ${agentName}")
+              }
+            }
+            Button {
+              text: "Chat öffnen"
+              color: accent
+              onTap: {
+                msg = "Öffne ${agentName} auf dem Surface..."
+                terminal("/usr/local/bin/surface-ask-agent ${sh(sshUser)} ${sh(host)} ${sh(agentName)}", "Surface ${agentName}")
+              }
             }
           }
         }
