@@ -173,9 +173,10 @@ class SurfaceWidgetApp(tk.Tk):
         self.var_touch = tk.BooleanVar(value=True)
         self.var_stylus = tk.BooleanVar(value=True)
         self.var_charge_limit = tk.IntVar(value=80)
-        self.var_charge_alert = tk.BooleanVar(value=True)
+        self.var_charge_alert = tk.BooleanVar(value=False)
         self.var_auto_cool = tk.BooleanVar(value=True)
         self.var_auto_cool_temp = tk.IntVar(value=75)
+        self.var_cpu_max = tk.IntVar(value=100)
         self.var_msg = tk.StringVar(value="Bereit")
 
         self._style()
@@ -277,9 +278,9 @@ class SurfaceWidgetApp(tk.Tk):
         self.lbl_bat_info.pack(fill="x")
         self._slider(self.card_bat, "Ladelimit-Warnung", self.var_charge_limit, 50, 100, lambda v: f"{v}%")
         tk.Checkbutton(
-            self.card_bat, text="Warnung aktivieren, wenn Ladelimit am Netzteil erreicht ist",
+            self.card_bat, text="Info-Hinweis bei erreichtem Ladeziel",
             variable=self.var_charge_alert, bg=CARD, fg=FG, selectcolor="#0F172A",
-            activebackground=CARD, activeforeground=FG, font=("Sans", 9), anchor="w"
+            activebackground=CARD, activeforeground=FG, font=("Sans", 8), anchor="w"
         ).pack(fill="x", pady=(2, 0))
 
         # 2. Touch Focus & Sliders
@@ -337,6 +338,9 @@ class SurfaceWidgetApp(tk.Tk):
             "systemctl hibernate",
             "Starte Ruhezustand..."
         )).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        self._slider(c_cpu, "Max. CPU-Leistung (P-State)", self.var_cpu_max, 30, 100, lambda v: f"{v}%")
+        self._btn(c_cpu, "CPU-Limit anwenden", self.apply_cpu_max, bg="#0C4A6E").pack(fill="x", pady=(2, 6))
 
         self._slider(c_cpu, "Auto-Sparmodus ab Temperatur", self.var_auto_cool_temp, 55, 90, lambda v: f"{v} °C")
         crow3 = tk.Frame(c_cpu, bg=CARD)
@@ -498,6 +502,11 @@ class SurfaceWidgetApp(tk.Tk):
         )
         self.run_admin(cmd, "Touch-Einstellungen übernommen!")
 
+    def apply_cpu_max(self):
+        pct = self.var_cpu_max.get()
+        cmd = f"echo {pct} > /sys/devices/system/cpu/intel_pstate/max_perf_pct"
+        self.run_admin(cmd, f"Maximale CPU-Leistung auf {pct}% gesetzt!")
+
     def apply_auto_cool(self):
         en = "true" if self.var_auto_cool.get() else "false"
         tc = self.var_auto_cool_temp.get()
@@ -522,7 +531,7 @@ class SurfaceWidgetApp(tk.Tk):
         lim = self.var_charge_limit.get()
         limit_hit = self.var_charge_alert.get() and st["ac_online"] and st["bat_pct"] >= lim
         if limit_hit:
-            st["issues"].append(f"Ladelimit erreicht ({st['bat_pct']}% / Limit {lim}%) — Netzteil abziehen")
+            st["issues"].append(f"Ladeziel erreicht ({st['bat_pct']}% / Ziel {lim}%)")
         n_iss = len(st["issues"])
         if st["touch_ok"] and n_iss == 0:
             self.lbl_badge.config(text="ALLES OK", fg=GREEN)

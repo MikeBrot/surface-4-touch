@@ -58,10 +58,11 @@ widget "Surface Touch" {
 
   // Ladekontrolle & Auto-Kuehlung (persisted)
   state chargeLimit = 80 persist
-  state chargeAlertOn = true persist
+  state chargeAlertOn = false persist
   state alertedLimit = false
   state autoCoolOn = true persist
   state autoCoolTemp = 75 persist
+  state cpuMaxPct = 100 persist
 
   source st = cmd("curl -sf --max-time 2 http://${sh(host)}:${sh(port)}/status 2>/dev/null || echo '{\"online\":false}'") json every 5s
   source diag = cmd("ssh -i /root/.ssh/surface_ed25519 -o BatchMode=yes -o ConnectTimeout=2 ${sh(sshUser)}@${sh(host)} \"python3 -c 'import json,os,subprocess; run=lambda c: subprocess.run(c,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=2).stdout.strip(); rd=lambda p,d=\\\"\\\": open(p).read().strip() if os.path.exists(p) else d; t=int(rd(\\\"/sys/class/thermal/thermal_zone5/temp\\\",\\\"0\\\"))//1000; nt=rd(\\\"/sys/devices/system/cpu/intel_pstate/no_turbo\\\",\\\"0\\\"); cap=int(rd(\\\"/sys/class/power_supply/BAT1/capacity\\\",\\\"0\\\")); bst=rd(\\\"/sys/class/power_supply/BAT1/status\\\",\\\"Unknown\\\"); ac=rd(\\\"/sys/class/power_supply/ADP1/online\\\",\\\"0\\\")==\\\"1\\\"; pw=round(int(rd(\\\"/sys/class/power_supply/BAT1/power_now\\\",\\\"0\\\"))/1000000,1); ef=int(rd(\\\"/sys/class/power_supply/BAT1/energy_full\\\",\\\"0\\\")); ed=int(rd(\\\"/sys/class/power_supply/BAT1/energy_full_design\\\",\\\"1\\\")); cyc=int(rd(\\\"/sys/class/power_supply/BAT1/cycle_count\\\",\\\"0\\\")); hp=round(ef*100/ed) if ed>0 else 0; ssid=run([\\\"nmcli\\\",\\\"-t\\\",\\\"-f\\\",\\\"active,ssid\\\",\\\"dev\\\",\\\"wifi\\\"]) ; ssid=next((l.split(\\\":\\\",1)[1] for l in ssid.splitlines() if l.startswith(\\\"yes:\\\")),\\\"\\\"); btd=[l.split(\\\" \\\",2)[2] for l in run([\\\"bluetoothctl\\\",\\\"devices\\\",\\\"Connected\\\"]).splitlines() if len(l.split(\\\" \\\",2))>=3]; usbs=[l.strip() for l in run([\\\"lsblk\\\",\\\"-ndo\\\",\\\"NAME,SIZE,TRAN,MODEL\\\"]).splitlines() if \\\" usb \\\" in \\\" \\\"+l+\\\" \\\"]; print(json.dumps({\\\"ok\\\":True,\\\"tempC\\\":t,\\\"turboOn\\\":nt==\\\"0\\\",\\\"profile\\\":run([\\\"powerprofilesctl\\\",\\\"get\\\"]),\\\"thermald\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"thermald\\\"])==\\\"active\\\",\\\"bt\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"bluetooth\\\"])==\\\"active\\\",\\\"marvellFix\\\":os.path.exists(\\\"/etc/modprobe.d/surface-marvell.conf\\\"),\\\"wakeHook\\\":os.path.exists(\\\"/usr/lib/systemd/system-sleep/surface-resume.sh\\\"),\\\"wifiPs\\\":\\\"on\\\" in run([\\\"iw\\\",\\\"dev\\\",\\\"wlp1s0\\\",\\\"get\\\",\\\"power_save\\\"]),\\\"batPct\\\":cap,\\\"batStatus\\\":bst,\\\"acOnline\\\":ac,\\\"powerW\\\":pw,\\\"batHealth\\\":hp,\\\"batCycles\\\":cyc,\\\"ssid\\\":ssid,\\\"btDevs\\\":btd[:4],\\\"usbDisks\\\":usbs[:4]}))'\" 2>/dev/null || echo '{\"ok\":false}'") json every 10s
@@ -100,7 +101,7 @@ widget "Surface Touch" {
 
   when batLimitReached && !alertedLimit {
     alertedLimit = true
-    notify("Surface Pro 4 Akku", "Ladelimit von ${int(chargeLimit)}% erreicht (${batPct}%) — Netzteil kann ab")
+    notify("Surface Pro 4 Akku", "Ladeziel von ${int(chargeLimit)}% erreicht (${batPct}%)")
   }
   when !batLimitReached && alertedLimit {
     alertedLimit = false
@@ -773,7 +774,7 @@ widget "Surface Touch" {
             Text { text: "• WLAN-Stromsparmodus ist an (kann Abbrüche verursachen)"; style: small; color: yellow }
           }
           if batLimitReached {
-            Text { text: "• Ladelimit erreicht (${batPct}% / Limit ${int(chargeLimit)}%) — Netzteil abziehen"; style: small; color: yellow }
+            Text { text: "• Ladeziel erreicht (${batPct}% / Ziel ${int(chargeLimit)}%)"; style: small; color: accent }
           }
           if batLow {
             Text { text: "• Akku niedrig (${batPct}%) — bitte laden"; style: small; color: red }
@@ -1230,6 +1231,37 @@ widget "Surface Touch" {
                 msg = "Lese CPU-Temperatur und Takt vom Surface..."
                 terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo 'Profil:' \\$(powerprofilesctl get); echo 'thermald:' \\$(systemctl is-active thermald); echo 'auto-cool:' \\$(systemctl is-active surface-auto-cool 2>/dev/null || echo aus); echo 'Turbo aus (1=aus, 0=an):' \\$(cat /sys/devices/system/cpu/intel_pstate/no_turbo); for z in /sys/class/thermal/thermal_zone*; do t=\\$(cat \\$z/type 2>/dev/null); v=\\$(cat \\$z/temp 2>/dev/null); echo \\\"\\$t: \\$((v/1000)) C\\\"; done\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Temp")
               }
+            }
+          }
+
+          Column {
+            fill: width
+            gap: 2
+            Row {
+              fill: width
+              justify: spaceBetween
+              Text { text: "Max. CPU-Leistung (Intel P-State)"; style: small; color: foreground }
+              Text { text: "${int(cpuMaxPct)}%"; style: small; color: accent; bold: true }
+            }
+            Slider {
+              value: cpuMaxPct
+              min: 30
+              max: 100
+              step: 5
+              live: true
+              color: accent
+              onChange: cpuMaxPct = int(value)
+            }
+          }
+
+          Button {
+            fill: width
+            text: "CPU-Limit (${int(cpuMaxPct)}%) anwenden"
+            color: accent
+            onTap: {
+              let pct = int(cpuMaxPct)
+              msg = "Setze maximale CPU-Leistung auf ${pct}%..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo ${pct} | sudo tee /sys/devices/system/cpu/intel_pstate/max_perf_pct >/dev/null && echo 'CPU-Limit gesetzt: ${pct}%'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface CPU-Limit")
             }
           }
 
