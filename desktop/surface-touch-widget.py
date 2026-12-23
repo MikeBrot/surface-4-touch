@@ -174,6 +174,8 @@ class SurfaceWidgetApp(tk.Tk):
         self.var_stylus = tk.BooleanVar(value=True)
         self.var_charge_limit = tk.IntVar(value=80)
         self.var_charge_alert = tk.BooleanVar(value=True)
+        self.var_auto_cool = tk.BooleanVar(value=True)
+        self.var_auto_cool_temp = tk.IntVar(value=75)
         self.var_msg = tk.StringVar(value="Bereit")
 
         self._style()
@@ -336,6 +338,15 @@ class SurfaceWidgetApp(tk.Tk):
             "Starte Ruhezustand..."
         )).pack(side="left", fill="x", expand=True, padx=(4, 0))
 
+        self._slider(c_cpu, "Auto-Sparmodus ab Temperatur", self.var_auto_cool_temp, 55, 90, lambda v: f"{v} °C")
+        crow3 = tk.Frame(c_cpu, bg=CARD)
+        crow3.pack(fill="x", pady=(4, 0))
+        tk.Checkbutton(
+            crow3, text="Auto-Stufe aktiv", variable=self.var_auto_cool,
+            bg=CARD, fg=FG, selectcolor="#0F172A", activebackground=CARD, activeforeground=FG, font=("Sans", 8)
+        ).pack(side="left")
+        self._btn(crow3, "Auto anwenden", self.apply_auto_cool, bg="#78350F").pack(side="right")
+
         # 4. WLAN, Bluetooth, USB & Standby
         c_net = self._card(self.scroll_frame)
         tk.Label(c_net, text="VERBINDUNGEN: WLAN, BLUETOOTH & USB", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 4))
@@ -486,6 +497,12 @@ class SurfaceWidgetApp(tk.Tk):
             "for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart \"$u\"; done"
         )
         self.run_admin(cmd, "Touch-Einstellungen übernommen!")
+
+    def apply_auto_cool(self):
+        en = "true" if self.var_auto_cool.get() else "false"
+        tc = self.var_auto_cool_temp.get()
+        cmd = f"bash /home/oparchy/.local/bin/install-auto-cool.sh {en} {tc} balanced"
+        self.run_admin(cmd, f"Auto-Kühlung ({'AN ab ' + str(tc) + ' °C' if en == 'true' else 'AUS'}) gespeichert!")
 
     def run_admin(self, shell_cmd, ok_msg):
         self.var_msg.set("Führe Aktion aus (Passwortabfrage)...")
