@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "mike.surface-touch",
+  "name": "Surface 4 Touch",
+  "version": "1.0.0",
+  "author": "MikeBrot",
+  "license": "MIT",
+  "description": "Tray-Icon in der Omarchy-Leiste zum Öffnen und Schließen des Surface 4 Touch Widgets.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Surface 4 Touch",
+    "description": "Schnellzugriff auf das Surface 4 Touch, CPU & WLAN/BT Widget",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
