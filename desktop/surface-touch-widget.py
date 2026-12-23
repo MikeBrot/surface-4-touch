@@ -239,6 +239,14 @@ class SurfaceWidgetApp(tk.Tk):
         self.lbl_msg = tk.Label(hdr, textvariable=self.var_msg, bg=CARD, fg=ACCENT, font=("Sans", 8), anchor="w")
         self.lbl_msg.pack(fill="x", pady=(1, 0))
 
+        # Top tab switcher inside Surface widget: Steuerung | Menü
+        self.tab_bar = tk.Frame(self, bg=BG)
+        self.tab_bar.pack(fill="x", padx=8, pady=(0, 4))
+        self.btn_tab_ctrl = self._btn(self.tab_bar, "Steuerung", lambda: self.set_tab("ctrl"), bg="#0C4A6E")
+        self.btn_tab_ctrl.pack(side="left", fill="x", expand=True, padx=(0, 3))
+        self.btn_tab_menu = self._btn(self.tab_bar, "Menü & Apps", lambda: self.set_tab("menu"), bg="#22304A")
+        self.btn_tab_menu.pack(side="left", fill="x", expand=True, padx=(3, 0))
+
         # Pinned bottom tablet bar: big SUPER and SUPER + SPACE buttons (always visible)
         bot = tk.Frame(self, bg=CARD, highlightbackground=ACCENT, highlightthickness=1, padx=8, pady=7)
         bot.pack(side="bottom", fill="x", padx=8, pady=(4, 8))
@@ -252,6 +260,33 @@ class SurfaceWidgetApp(tk.Tk):
             bg="#15803D", fg=FG, activebackground=GREEN, activeforeground="#081018",
             relief="flat", bd=0, padx=10, pady=12, font=("Sans", 11, "bold"), cursor="hand2"
         ).pack(side="left", fill="x", expand=True, padx=(5, 0))
+
+        # Menu & Tablet Quick Actions tab (hidden initially)
+        self.menu_wrap = tk.Frame(self, bg=BG)
+        cm = self._card(self.menu_wrap, border=ACCENT)
+        tk.Label(cm, text="TABLET MENÜ & SCHNELLSTART", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 8))
+
+        mr1 = tk.Frame(cm, bg=CARD); mr1.pack(fill="x", pady=3)
+        self._btn(mr1, "Omarchy Menü", self.press_super_space, bg="#15803D").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(mr1, "Alle Apps", lambda: self.run_user(["omarchy-shell", "ipc", "omarchy.dock.apps"], "App-Übersicht geöffnet"), bg="#0C4A6E").pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        mr2 = tk.Frame(cm, bg=CARD); mr2.pack(fill="x", pady=3)
+        self._btn(mr2, "Terminal", lambda: self.run_user(["xdg-terminal-exec"], "Terminal gestartet")).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(mr2, "Browser", lambda: self.run_user(["omarchy-launch-browser"], "Browser gestartet")).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        mr3 = tk.Frame(cm, bg=CARD); mr3.pack(fill="x", pady=3)
+        self._btn(mr3, "Dateimanager", lambda: self.run_user(["omarchy-launch-files"], "Dateimanager gestartet")).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(mr3, "Super-Taste", self.press_super, bg="#0C4A6E").pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        mr4 = tk.Frame(cm, bg=CARD); mr4.pack(fill="x", pady=3)
+        self._btn(mr4, "◀ Workspace", lambda: self.run_user(["hyprctl", "dispatch", "workspace", "e-1"], "Vorheriger Workspace")).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(mr4, "Workspace ▶", lambda: self.run_user(["hyprctl", "dispatch", "workspace", "e+1"], "Nächster Workspace")).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        mr5 = tk.Frame(cm, bg=CARD); mr5.pack(fill="x", pady=3)
+        self._btn(mr5, "Vollbild", lambda: self.run_user(["hyprctl", "dispatch", "fullscreen", "1"], "Vollbild umgeschaltet"), bg="#78350F").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(mr5, "Fenster zu", lambda: self.run_user(["hyprctl", "dispatch", "killactive"], "Aktives Fenster geschlossen"), bg="#7F1D1D").pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        self.active_tab = "ctrl"
 
         # Scrollable main container (hidden in compact mode)
         self.body_wrap = tk.Frame(self, bg=BG)
@@ -450,6 +485,26 @@ class SurfaceWidgetApp(tk.Tk):
         env = self._hypr_env()
         subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", f"exact {self.cur_w} {self.cur_h},title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def run_user(self, cmd, msg):
+        env = self._hypr_env()
+        subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.var_msg.set(msg)
+
+    def set_tab(self, tab):
+        self.active_tab = tab
+        if self.compact:
+            self.toggle_compact()
+        if tab == "menu":
+            self.body_wrap.pack_forget()
+            self.menu_wrap.pack(fill="both", expand=True)
+            self.btn_tab_menu.config(bg="#0C4A6E")
+            self.btn_tab_ctrl.config(bg="#22304A")
+        else:
+            self.menu_wrap.pack_forget()
+            self.body_wrap.pack(fill="both", expand=True)
+            self.btn_tab_ctrl.config(bg="#0C4A6E")
+            self.btn_tab_menu.config(bg="#22304A")
+
     def press_super(self):
         env = self._hypr_env()
         subprocess.Popen(["wtype", "-k", "Super_L"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -468,11 +523,17 @@ class SurfaceWidgetApp(tk.Tk):
         env = self._hypr_env()
         if self.compact:
             self.body_wrap.pack_forget()
+            self.menu_wrap.pack_forget()
+            self.tab_bar.pack_forget()
             self.btn_mode.config(text="Öffnen")
             self.geometry("290x150")
             subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", "exact 290 150,title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
-            self.body_wrap.pack(fill="both", expand=True)
+            self.tab_bar.pack(fill="x", padx=8, pady=(0, 4))
+            if self.active_tab == "menu":
+                self.menu_wrap.pack(fill="both", expand=True)
+            else:
+                self.body_wrap.pack(fill="both", expand=True)
             self.btn_mode.config(text="Klein")
             self.geometry(f"{self.cur_w}x{self.cur_h}")
             subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", f"exact {self.cur_w} {self.cur_h},title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
