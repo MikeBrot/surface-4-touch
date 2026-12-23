@@ -95,6 +95,13 @@ def collect_status():
     bat_health = round(ef * 100 / ed) if ed > 0 else 0
     bat_cycles = int(rd("/sys/class/power_supply/BAT1/cycle_count", "0") or 0)
 
+    ssid_raw, _ = run_out(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"])
+    wifi_ssid = next((l.split(":", 1)[1] for l in ssid_raw.splitlines() if l.startswith("yes:")), "")
+    bt_raw, _ = run_out(["bluetoothctl", "devices", "Connected"])
+    bt_devs = [l.split(" ", 2)[2] for l in bt_raw.splitlines() if len(l.split(" ", 2)) >= 3]
+    usb_raw, _ = run_out(["lsblk", "-ndo", "NAME,SIZE,TRAN,MODEL"])
+    usb_disks = [l.strip() for l in usb_raw.splitlines() if " usb " in f" {l} "]
+
     issues = []
     if not is_surface:
         issues.append("Falscher Kernel aktiv — in linux-surface neu starten")
@@ -136,6 +143,9 @@ def collect_status():
         "power_w": power_w,
         "bat_health": bat_health,
         "bat_cycles": bat_cycles,
+        "wifi_ssid": wifi_ssid,
+        "bt_devs": bt_devs,
+        "usb_disks": usb_disks,
         "issues": issues,
     }
 
@@ -308,9 +318,21 @@ class SurfaceWidgetApp(tk.Tk):
             "Starte Ruhezustand..."
         )).pack(side="left", fill="x", expand=True, padx=(4, 0))
 
-        # 4. WLAN, Bluetooth & Standby
+        # 4. WLAN, Bluetooth, USB & Standby
         c_net = self._card(self.scroll_frame)
-        tk.Label(c_net, text="WLAN, BLUETOOTH & STANDBY", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 6))
+        tk.Label(c_net, text="VERBINDUNGEN: WLAN, BLUETOOTH & USB", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 4))
+        self.lbl_conn = tk.Label(c_net, text="Lade Verbindungen...", bg=CARD, fg=MUTED, font=("Sans", 9), justify="left", anchor="w", wraplength=400)
+        self.lbl_conn.pack(fill="x", pady=(0, 6))
+        nrow_usb = tk.Frame(c_net, bg=CARD)
+        nrow_usb.pack(fill="x", pady=(0, 4))
+        self._btn(nrow_usb, "USB sicher auswerfen", lambda: self.run_admin(
+            "for d in $(lsblk -ndo NAME,TRAN | awk '$2==\"usb\" {print $1}'); do for p in /dev/${d}*; do umount \"$p\" 2>/dev/null || true; done; udisksctl power-off -b \"/dev/$d\" 2>/dev/null || true; done",
+            "Alle USB-Laufwerke sicher ausgeworfen!"
+        ), bg="#78350F").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(nrow_usb, "WLAN PowerSave aus", lambda: self.run_admin(
+            "iw dev wlp1s0 set power_save off",
+            "WLAN-Stromsparmodus ausgeschaltet!"
+        )).pack(side="left", fill="x", expand=True, padx=(4, 0))
         nrow1 = tk.Frame(c_net, bg=CARD)
         nrow1.pack(fill="x", pady=2)
         marvell_cmd = (
@@ -453,6 +475,10 @@ class SurfaceWidgetApp(tk.Tk):
             text=f"Status: {st['bat_status']} · {st['power_w']} W · Gesundheit: {st['bat_health']}% · {st['bat_cycles']} Zyklen"
         )
         self.card_bat.config(highlightbackground=YELLOW if limit_hit else BORDER)
+
+        bt_txt = ", ".join(st["bt_devs"]) if st["bt_devs"] else "Keines"
+        usb_txt = ", ".join(st["usb_disks"]) if st["usb_disks"] else "Keine"
+        self.lbl_conn.config(text=f"WLAN: {st['wifi_ssid'] or 'Verbunden'}\nBluetooth: {bt_txt}\nUSB-Speicher: {usb_txt}")
 
         if n_iss > 0:
             self.card_issues.config(highlightbackground=YELLOW)
