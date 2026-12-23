@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Local-only (127.0.0.1:8798) virtual mouse (uinput) + keyboard (wtype) daemon
+Local-only (127.0.0.1:8798) virtual mouse + gaming keyboard (uinput) + text (wtype) daemon
 for Surface Pro 4 Omarchy Linux, controlled securely over SSH from the phone.
 """
 import fcntl
@@ -13,7 +13,6 @@ import time
 
 PORT = 8798
 
-# Linux input / uinput constants
 EV_SYN = 0x00
 EV_KEY = 0x01
 EV_REL = 0x02
@@ -31,26 +30,33 @@ UI_SET_KEYBIT = 0x40045565
 UI_SET_RELBIT = 0x40045566
 UI_DEV_SETUP = 0x405C5503
 UI_DEV_CREATE = 0x5501
-UI_DEV_DESTROY = 0x5502
+
+GAME_KEYS = {
+    "esc": 1, "1": 2, "2": 3, "3": 4, "4": 5,
+    "tab": 15, "q": 16, "w": 17, "e": 18, "r": 19,
+    "enter": 28, "ctrl": 29, "a": 30, "s": 31, "d": 32, "f": 33, "g": 34,
+    "shift": 42, "c": 46, "space": 57,
+    "up": 103, "left": 105, "right": 106, "down": 108,
+}
 
 
-class VirtualMouse:
+class VirtualInput:
     def __init__(self):
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         for ev in (EV_SYN, EV_KEY, EV_REL):
             fcntl.ioctl(self.fd, UI_SET_EVBIT, ev)
         for btn in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
             fcntl.ioctl(self.fd, UI_SET_KEYBIT, btn)
+        for code in GAME_KEYS.values():
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
         for rel in (REL_X, REL_Y, REL_WHEEL):
             fcntl.ioctl(self.fd, UI_SET_RELBIT, rel)
-        # struct uinput_setup { struct input_id id (4*H); char name[80]; __u32 ff_effects_max; }
-        setup = struct.pack("HHHH80sI", BUS_USB, 0x1234, 0x5678, 1, b"Surface Phone Trackpad", 0)
+        setup = struct.pack("HHHH80sI", BUS_USB, 0x1234, 0x5679, 1, b"Surface Phone Gaming Pad", 0)
         fcntl.ioctl(self.fd, UI_DEV_SETUP, setup)
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
         time.sleep(0.1)
 
     def _emit(self, ev_type, code, value):
-        # 64-bit struct input_event: llHHi (timeval sec, usec, type, code, value)
         ev = struct.pack("llHHi", 0, 0, ev_type, code, int(value))
         os.write(self.fd, ev)
 
@@ -69,21 +75,45 @@ class VirtualMouse:
             self._emit(EV_REL, REL_WHEEL, int(dy))
             self._sync()
 
+    def btn_state(self, button, down):
+        code = {"left": BTN_LEFT, "right": BTN_RIGHT, "middle": BTN_MIDDLE}.get(button, BTN_LEFT)
+        self._emit(EV_KEY, code, 1 if down else 0)
+        self._sync()
+
     def click(self, button="left"):
         if button == "double":
             self.click("left")
             time.sleep(0.06)
             self.click("left")
             return
-        code = {"left": BTN_LEFT, "right": BTN_RIGHT, "middle": BTN_MIDDLE}.get(button, BTN_LEFT)
-        self._emit(EV_KEY, code, 1)
-        self._sync()
+        self.btn_state(button, True)
         time.sleep(0.025)
-        self._emit(EV_KEY, code, 0)
+        self.btn_state(button, False)
+
+    def key_state(self, key_name, down):
+        code = GAME_KEYS.get(key_name.lower())
+        if code is not None:
+            self._emit(EV_KEY, code, 1 if down else 0)
+            self._sync()
+
+    def key_tap(self, key_name):
+        code = GAME_KEYS.get(key_name.lower())
+        if code is not None:
+            self._emit(EV_KEY, code, 1)
+            self._sync()
+            time.sleep(0.03)
+            self._emit(EV_KEY, code, 0)
+            self._sync()
+
+    def release_all(self):
+        for btn in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
+            self._emit(EV_KEY, btn, 0)
+        for code in GAME_KEYS.values():
+            self._emit(EV_KEY, code, 0)
         self._sync()
 
 
-MOUSE = VirtualMouse()
+VDEV = VirtualInput()
 
 
 def wayland_env():
@@ -130,15 +160,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             data = {}
         try:
             if self.path == "/move":
-                MOUSE.move(data.get("dx", 0), data.get("dy", 0))
+                VDEV.move(data.get("dx", 0), data.get("dy", 0))
             elif self.path == "/click":
-                MOUSE.click(data.get("button", "left"))
+                VDEV.click(data.get("button", "left"))
+            elif self.path == "/btn":
+                VDEV.btn_state(data.get("button", "left"), bool(data.get("down", False)))
             elif self.path == "/scroll":
-                MOUSE.scroll(data.get("dy", 0))
+                VDEV.scroll(data.get("dy", 0))
             elif self.path == "/type":
                 send_text(str(data.get("text", "")))
             elif self.path == "/key":
                 send_key(str(data.get("key", "Return")))
+            elif self.path == "/gkey":
+                if data.get("tap"):
+                    VDEV.key_tap(str(data.get("key", "space")))
+                else:
+                    VDEV.key_state(str(data.get("key", "w")), bool(data.get("down", False)))
+            elif self.path == "/release_all":
+                VDEV.release_all()
             body = b'{"ok":true}'
             self.send_response(200)
         except Exception as e:

@@ -26,6 +26,7 @@ widget "Surface Touch" {
   state padAccX = 0
   state padAccY = 0
   state padSens = 2
+  state gameSens = 2
   state msg = "Bereit für Touch-Steuerung"
 
   on usbScanOut {
@@ -161,10 +162,10 @@ widget "Surface Touch" {
       padding: [12, 10]
       gap: 10
 
-      // Top 3-Tab Switcher
+      // Top 4-Tab Switcher
       Row {
         fill: width
-        gap: 6
+        gap: 5
         Button {
           text: "Status"
           color: activeTab == "status" ? accent : muted
@@ -172,7 +173,7 @@ widget "Surface Touch" {
           onTap: activeTab = "status"
         }
         Button {
-          text: "Pad & Tasten"
+          text: "Pad"
           color: activeTab == "pad" ? accent : muted
           weight: 1
           onTap: {
@@ -181,7 +182,16 @@ widget "Surface Touch" {
           }
         }
         Button {
-          text: "Terminal"
+          text: "Game"
+          color: activeTab == "game" ? green : muted
+          weight: 1
+          onTap: {
+            activeTab = "game"
+            run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
+          }
+        }
+        Button {
+          text: "Term"
           color: activeTab == "term" ? accent : muted
           weight: 1
           onTap: {
@@ -203,6 +213,283 @@ widget "Surface Touch" {
           Terminal {
             fill: true
             command: "/usr/local/bin/surface-ssh-shell"
+          }
+        }
+      } else if activeTab == "game" {
+        Column {
+          fill: true
+          weight: 1
+          gap: 8
+
+          // Top bar: Aim sensitivity & Release All
+          Row {
+            fill: width
+            gap: 6
+            Button {
+              text: "Aim 1x"
+              color: gameSens == 1 ? accent : muted
+              weight: 1
+              onTap: gameSens = 1
+            }
+            Button {
+              text: "Aim 2x"
+              color: gameSens == 2 ? accent : muted
+              weight: 1
+              onTap: gameSens = 2
+            }
+            Button {
+              text: "Aim 3x"
+              color: gameSens == 3 ? accent : muted
+              weight: 1
+              onTap: gameSens = 3
+            }
+            Button {
+              text: "Esc"
+              color: red
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gtap esc")
+            }
+          }
+
+          // Large Aim / Camera Look Touchpad
+          Box {
+            fill: true
+            weight: 1
+            background: alpha(surface, 0.85)
+            border: 1
+            borderColor: green
+            radius: 16
+            align: center
+            padding: 10
+            onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click left")
+            onDrag: {
+              padAccX = padAccX + dx * gameSens
+              padAccY = padAccY + dy * gameSens
+              if abs(padAccX) + abs(padAccY) >= 8 {
+                let mx = int(round(padAccX))
+                let my = int(round(padAccY))
+                padAccX = 0
+                padAccY = 0
+                run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+              }
+            }
+            onDragEnd: {
+              if abs(padAccX) >= 1 || abs(padAccY) >= 1 {
+                let mx = int(round(padAccX))
+                let my = int(round(padAccY))
+                padAccX = 0
+                padAccY = 0
+                run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+              }
+            }
+            Column {
+              align: center
+              gap: 3
+              Text { text: "GAMING AIM / LOOK PAD"; style: label; color: green; bold: true }
+              Text { text: "Wischen = Kamera/Maus · Tippen = Feuer"; style: small; color: muted }
+            }
+          }
+
+          // Split Controls: Left = WASD Hold, Right = Fire/Aim/Actions
+          Row {
+            fill: width
+            gap: 10
+
+            // Left: WASD D-Pad
+            Column {
+              weight: 1
+              gap: 6
+              Row {
+                fill: width
+                gap: 6
+                Box {
+                  weight: 1
+                  height: 54
+                  radius: 12
+                  border: 1
+                  borderColor: border
+                  background: alpha(surface, 0.5)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown q")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup q")
+                  Text { text: "Q"; style: body; color: muted; bold: true }
+                }
+                Box {
+                  weight: 1
+                  height: 54
+                  radius: 12
+                  border: 1
+                  borderColor: accent
+                  background: alpha(accent, 0.2)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown w")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup w")
+                  Text { text: "W"; style: title; color: foreground; bold: true }
+                }
+                Box {
+                  weight: 1
+                  height: 54
+                  radius: 12
+                  border: 1
+                  borderColor: border
+                  background: alpha(surface, 0.5)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown e")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup e")
+                  Text { text: "E"; style: body; color: accent; bold: true }
+                }
+              }
+              Row {
+                fill: width
+                gap: 6
+                Box {
+                  weight: 1
+                  height: 54
+                  radius: 12
+                  border: 1
+                  borderColor: accent
+                  background: alpha(accent, 0.2)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown a")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup a")
+                  Text { text: "A"; style: title; color: foreground; bold: true }
+                }
+                Box {
+                  weight: 1
+                  height: 54
+                  radius: 12
+                  border: 1
+                  borderColor: accent
+                  background: alpha(accent, 0.2)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown s")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup s")
+                  Text { text: "S"; style: title; color: foreground; bold: true }
+                }
+                Box {
+                  weight: 1
+                  height: 54
+                  radius: 12
+                  border: 1
+                  borderColor: accent
+                  background: alpha(accent, 0.2)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown d")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup d")
+                  Text { text: "D"; style: title; color: foreground; bold: true }
+                }
+              }
+              Row {
+                fill: width
+                gap: 6
+                Box {
+                  weight: 1
+                  height: 46
+                  radius: 12
+                  border: 1
+                  borderColor: yellow
+                  background: alpha(yellow, 0.18)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown shift")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup shift")
+                  Text { text: "SPRINT"; style: small; color: yellow; bold: true }
+                }
+                Box {
+                  weight: 1
+                  height: 46
+                  radius: 12
+                  border: 1
+                  borderColor: border
+                  background: alpha(surface, 0.6)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown ctrl")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup ctrl")
+                  Text { text: "DUCKEN"; style: small; color: muted; bold: true }
+                }
+              }
+            }
+
+            // Right: Action Pads
+            Column {
+              weight: 1
+              gap: 6
+              Row {
+                fill: width
+                gap: 6
+                Box {
+                  weight: 1
+                  height: 54
+                  radius: 12
+                  border: 1
+                  borderColor: red
+                  background: alpha(red, 0.25)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} btndown left")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} btnup left")
+                  Text { text: "FEUER"; style: body; color: red; bold: true }
+                }
+                Box {
+                  weight: 1
+                  height: 54
+                  radius: 12
+                  border: 1
+                  borderColor: yellow
+                  background: alpha(yellow, 0.2)
+                  align: center
+                  onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} btndown right")
+                  onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} btnup right")
+                  Text { text: "ZIELEN"; style: body; color: yellow; bold: true }
+                }
+              }
+              Box {
+                fill: width
+                height: 54
+                radius: 12
+                border: 1
+                borderColor: green
+                background: alpha(green, 0.22)
+                align: center
+                onPress: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gdown space")
+                onRelease: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gup space")
+                Text { text: "SPRUNG (SPACE)"; style: body; color: green; bold: true }
+              }
+              Row {
+                fill: width
+                gap: 6
+                Box {
+                  weight: 1
+                  height: 46
+                  radius: 12
+                  border: 1
+                  borderColor: border
+                  background: alpha(surface, 0.6)
+                  align: center
+                  onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gtap r")
+                  Text { text: "R"; style: body; color: foreground; bold: true }
+                }
+                Box {
+                  weight: 1
+                  height: 46
+                  radius: 12
+                  border: 1
+                  borderColor: border
+                  background: alpha(surface, 0.6)
+                  align: center
+                  onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} gtap f")
+                  Text { text: "F"; style: body; color: foreground; bold: true }
+                }
+                Box {
+                  weight: 1
+                  height: 46
+                  radius: 12
+                  border: 1
+                  borderColor: border
+                  background: alpha(surface, 0.6)
+                  align: center
+                  onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} release_all")
+                  Text { text: "STOP"; style: small; color: red; bold: true }
+                }
+              }
+            }
           }
         }
       } else if activeTab == "pad" {

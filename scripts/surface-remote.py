@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Fast SSH-multiplexed remote input sender for Surface Touch widget."""
+"""Fast SSH-multiplexed remote mouse, keyboard & gaming pad sender."""
 import json
-import os
 import subprocess
 import sys
 
@@ -13,7 +12,6 @@ host = sys.argv[2]
 action = sys.argv[3]
 args = sys.argv[4:]
 
-# Save current target for the embedded terminal wrapper
 try:
     with open("/tmp/surface-target", "w") as f:
         f.write(f"{user}@{host}\n")
@@ -26,6 +24,12 @@ if action == "move" and len(args) >= 2:
 elif action == "click":
     path = "/click"
     payload = {"button": args[0] if args else "left"}
+elif action == "btndown":
+    path = "/btn"
+    payload = {"button": args[0] if args else "left", "down": True}
+elif action == "btnup":
+    path = "/btn"
+    payload = {"button": args[0] if args else "left", "down": False}
 elif action == "scroll" and len(args) >= 1:
     path = "/scroll"
     payload = {"dy": int(float(args[0]))}
@@ -35,6 +39,18 @@ elif action == "type" and len(args) >= 1:
 elif action == "key" and len(args) >= 1:
     path = "/key"
     payload = {"key": args[0]}
+elif action == "gdown" and len(args) >= 1:
+    path = "/gkey"
+    payload = {"key": args[0], "down": True}
+elif action == "gup" and len(args) >= 1:
+    path = "/gkey"
+    payload = {"key": args[0], "down": False}
+elif action == "gtap" and len(args) >= 1:
+    path = "/gkey"
+    payload = {"key": args[0], "tap": True}
+elif action == "release_all":
+    path = "/release_all"
+    payload = {}
 else:
     sys.exit(1)
 
