@@ -771,32 +771,45 @@ widget "Surface Touch" {
             }
           }
 
-          // Keyboard text input
+          // Keyboard text input (with auto-Enter submit for Assistant/Prompts)
           Row {
             fill: width
-            gap: 6
+            gap: 5
             align: center
             Input {
               weight: 1
               text: kbText
-              placeholder: "Text ans Surface tippen..."
+              placeholder: "Text/Prompt ans Surface..."
               clear: true
               onChange: kbText = value
               onSubmit: {
                 if value != "" {
-                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} type ${sh(value)}")
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} type ${sh(value)} && /usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Return")
                   kbText = ""
                 }
               }
             }
             Button {
-              text: "Senden"
-              color: green
+              text: "Tippen"
+              color: accent
               onTap: {
                 if kbText != "" {
                   let txt = kbText
                   kbText = ""
                   run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} type ${sh(txt)}")
+                }
+              }
+            }
+            Button {
+              text: "↵"
+              color: green
+              onTap: {
+                if kbText != "" {
+                  let txt = kbText
+                  kbText = ""
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} type ${sh(txt)} && /usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Return")
+                } else {
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Return")
                 }
               }
             }
