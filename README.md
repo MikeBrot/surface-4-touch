@@ -24,7 +24,11 @@ bash install-surface.sh --all
 
 Danach einmal neu starten – der `linux-surface` Kernel bootet automatisch (der normale Omarchy-Kernel bleibt als Auswahl im Limine-Menü erhalten).
 
-### 2. Auf dem Smartphone (Omalauncher)
+### 2. Auf dem Smartphone – Eigenständige Android-APK (ohne Omalauncher)
+
+Die fertig signierte Android-App **`Surface4Touch-v1.4.0.apk`** steht direkt unter **[GitHub Releases](https://github.com/MikeBrot/surface-4-touch/releases)** zum Download bereit (automatisch gebaut aus `android/` per GitHub Actions). Nach der Installation im Tab **Status → Verbindung → SSH / Login ändern** einfach IP, Benutzername und SSH-Passwort oder SSH-Schlüssel eintragen.
+
+### 3. Auf dem Smartphone (Omalauncher-Widget)
 
 ```bash
 git clone https://github.com/MikeBrot/surface-4-touch.git

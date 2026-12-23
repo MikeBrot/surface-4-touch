@@ -1,0 +1,611 @@
+package de.mikebrot.surface4touch.net
+
+import com.jcraft.jsch.ChannelExec
+import com.jcraft.jsch.ChannelSftp
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
+import de.mikebrot.surface4touch.model.ConnectionConfig
+import de.mikebrot.surface4touch.model.DiagData
+import de.mikebrot.surface4touch.model.MonitorStatus
+import de.mikebrot.surface4touch.model.OmarchyMenuItem
+import de.mikebrot.surface4touch.model.OmarchyMenuResult
+import de.mikebrot.surface4touch.model.RemoteFileEntry
+import de.mikebrot.surface4touch.model.RemoteFilesResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.URL
+import java.security.Security
+import java.util.Properties
+import java.util.Vector
+
+data class ExecResult(
+    val exitCode: Int,
+    val stdout: String,
+    val stderr: String
+)
+
+class SshManager {
+
+    companion object {
+        init {
+            try {
+                Security.removeProvider("BC")
+                Security.insertProviderAt(BouncyCastleProvider(), 1)
+            } catch (_: Throwable) {
+            }
+        }
+
+        private const val ENV_PREFIX =
+            "export XDG_RUNTIME_DIR=/run/user/\$(id -u); " +
+                "export WAYLAND_DISPLAY=\$(ls /run/user/\$(id -u)/wayland-* 2>/dev/null | grep -v lock | head -n1 | xargs -r basename); " +
+                "[ -z \"\$WAYLAND_DISPLAY\" ] && export WAYLAND_DISPLAY=wayland-1; " +
+                "export DISPLAY=:0; " +
+                "export HYPRLAND_INSTANCE_SIGNATURE=\$(ls /run/user/\$(id -u)/hypr/ 2>/dev/null | head -n1); " +
+                "export OMARCHY_PATH=\"\$HOME/omarchy\"; " +
+                "export PATH=\"\$OMARCHY_PATH/bin:\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH\"; "
+    }
+
+    private val lock = Any()
+    private var session: Session? = null
+    private var activeKey: String = ""
+
+    fun disconnect() {
+        synchronized(lock) {
+            try {
+                session?.disconnect()
+            } catch (_: Throwable) {
+            }
+            session = null
+            activeKey = ""
+        }
+    }
+
+    private fun configFingerprint(cfg: ConnectionConfig): String {
+        return "${cfg.user}@${cfg.host}:${cfg.sshPort}|${cfg.useKeyAuth}|${cfg.password.hashCode()}|${cfg.privateKeyPem.hashCode()}"
+    }
+
+    @Throws(Exception::class)
+    private fun ensureSession(cfg: ConnectionConfig, timeoutMs: Int = 5000): Session {
+        synchronized(lock) {
+            val fp = configFingerprint(cfg)
+            val existing = session
+            if (existing != null && existing.isConnected && activeKey == fp) {
+                return existing
+            }
+            try {
+                existing?.disconnect()
+            } catch (_: Throwable) {
+            }
+            session = null
+
+            val jsch = JSch()
+            if (cfg.useKeyAuth && cfg.privateKeyPem.isNotBlank()) {
+                val keyBytes = cfg.privateKeyPem.trim().toByteArray(Charsets.UTF_8)
+                val passBytes = if (cfg.keyPassphrase.isNotEmpty()) {
+                    cfg.keyPassphrase.toByteArray(Charsets.UTF_8)
+                } else {
+                    null
+                }
+                jsch.addIdentity("surface-key", keyBytes, null, passBytes)
+            }
+
+            val newSession = jsch.getSession(cfg.user, cfg.host, cfg.sshPort)
+            if (!cfg.useKeyAuth && cfg.password.isNotEmpty()) {
+                newSession.setPassword(cfg.password)
+            }
+            val props = Properties()
+            props["StrictHostKeyChecking"] = "no"
+            props["PreferredAuthentications"] = if (cfg.useKeyAuth) {
+                "publickey,password,keyboard-interactive"
+            } else {
+                "password,keyboard-interactive,publickey"
+            }
+            newSession.setConfig(props)
+            newSession.serverAliveInterval = 15000
+            newSession.serverAliveCountMax = 3
+            newSession.connect(timeoutMs)
+
+            session = newSession
+            activeKey = fp
+            return newSession
+        }
+    }
+
+    suspend fun exec(
+        cfg: ConnectionConfig,
+        command: String,
+        stdin: String? = null,
+        timeoutMs: Int = 15000
+    ): ExecResult = withContext(Dispatchers.IO) {
+        try {
+            val sess = ensureSession(cfg)
+            val ch = sess.openChannel("exec") as ChannelExec
+            ch.setCommand(command)
+            val stdout = ByteArrayOutputStream()
+            val stderr = ByteArrayOutputStream()
+            ch.setOutputStream(stdout)
+            ch.setErrStream(stderr)
+            val remoteIn: OutputStream? = if (stdin != null) {
+                ch.getOutputStream()
+            } else {
+                null
+            }
+            ch.connect(5000)
+            if (stdin != null && remoteIn != null) {
+                remoteIn.write(stdin.toByteArray(Charsets.UTF_8))
+                remoteIn.flush()
+                remoteIn.close()
+            }
+            val start = System.currentTimeMillis()
+            while (!ch.isClosed && System.currentTimeMillis() - start < timeoutMs) {
+                Thread.sleep(25)
+            }
+            val exitCode = if (ch.isClosed) ch.exitStatus else -1
+            ch.disconnect()
+            ExecResult(
+                exitCode = exitCode,
+                stdout = stdout.toString("UTF-8"),
+                stderr = stderr.toString("UTF-8")
+            )
+        } catch (e: Exception) {
+            disconnect()
+            ExecResult(-1, "", e.message ?: "SSH-Fehler")
+        }
+    }
+
+    suspend fun execRawBytes(
+        cfg: ConnectionConfig,
+        command: String,
+        timeoutMs: Int = 12000
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        try {
+            val sess = ensureSession(cfg)
+            val ch = sess.openChannel("exec") as ChannelExec
+            ch.setCommand(command)
+            val stdout = ByteArrayOutputStream()
+            ch.outputStream = stdout
+            ch.connect(5000)
+            val start = System.currentTimeMillis()
+            while (!ch.isClosed && System.currentTimeMillis() - start < timeoutMs) {
+                Thread.sleep(25)
+            }
+            ch.disconnect()
+            val bytes = stdout.toByteArray()
+            if (bytes.isNotEmpty()) bytes else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun execSudo(
+        cfg: ConnectionConfig,
+        script: String,
+        timeoutMs: Int = 30000
+    ): ExecResult {
+        val sudoPass = cfg.effectiveSudoPassword
+        return if (sudoPass.isNotEmpty()) {
+            val escapedScript = shQuote(script)
+            exec(
+                cfg = cfg,
+                command = "sudo -S -p '' bash -c $escapedScript",
+                stdin = "$sudoPass\n",
+                timeoutMs = timeoutMs
+            )
+        } else {
+            exec(
+                cfg = cfg,
+                command = "sudo -n bash -c ${shQuote(script)}",
+                timeoutMs = timeoutMs
+            )
+        }
+    }
+
+    suspend fun fetchMonitorStatus(cfg: ConnectionConfig): MonitorStatus = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("http://${cfg.host}:${cfg.monitorPort}/status")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2000
+                readTimeout = 2000
+                requestMethod = "GET"
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                conn.disconnect()
+                return@withContext MonitorStatus(online = false)
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val j = JSONObject(body)
+            val devs = mutableListOf<String>()
+            val arr = j.optJSONArray("touchDevices") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                devs.add(arr.optString(i))
+            }
+            MonitorStatus(
+                online = j.optBoolean("online", false),
+                touchOk = j.optBoolean("touchOk", false),
+                isSurfaceKernel = j.optBoolean("isSurfaceKernel", false),
+                iptsdActive = j.optBoolean("iptsdActive", false),
+                iptsdStatus = j.optString("iptsdStatus", "unbekannt"),
+                touchFound = j.optBoolean("touchFound", false),
+                touchDevices = devs,
+                kernel = j.optString("kernel", ""),
+                hostname = j.optString("hostname", cfg.host)
+            )
+        } catch (_: Exception) {
+            MonitorStatus(online = false)
+        }
+    }
+
+    suspend fun fetchDiag(cfg: ConnectionConfig): DiagData {
+        val py = """
+import json, os, subprocess
+def run(cmd):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2).stdout.strip()
+    except Exception:
+        return ""
+def rd(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except Exception:
+        return default
+temp_c = 0
+for z in sorted(os.listdir("/sys/class/thermal")) if os.path.isdir("/sys/class/thermal") else []:
+    zp = os.path.join("/sys/class/thermal", z)
+    if rd(os.path.join(zp, "type")) == "x86_pkg_temp":
+        try:
+            temp_c = int(rd(os.path.join(zp, "temp"), "0")) // 1000
+            break
+        except Exception:
+            pass
+nt = rd("/sys/devices/system/cpu/intel_pstate/no_turbo", "0")
+gov = rd("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "")
+cap = int(rd("/sys/class/power_supply/BAT1/capacity", "0") or 0)
+bst = rd("/sys/class/power_supply/BAT1/status", "Unknown")
+ac = rd("/sys/class/power_supply/ADP1/online", "0") == "1"
+pw = round(int(rd("/sys/class/power_supply/BAT1/power_now", "0") or 0) / 1000000, 1)
+ef = int(rd("/sys/class/power_supply/BAT1/energy_full", "0") or 0)
+ed = int(rd("/sys/class/power_supply/BAT1/energy_full_design", "1") or 1)
+cyc = int(rd("/sys/class/power_supply/BAT1/cycle_count", "0") or 0)
+hp = round(ef * 100 / ed) if ed > 0 else 0
+ssid_out = run(["nmcli", "-t", "-f", "active,ssid", "dev", "wifi"])
+ssid = next((l.split(":", 1)[1] for l in ssid_out.splitlines() if l.startswith("yes:")), "")
+btd = [l.split(" ", 2)[2] for l in run(["bluetoothctl", "devices", "Connected"]).splitlines() if len(l.split(" ", 2)) >= 3]
+usbs = [l.strip() for l in run(["lsblk", "-ndo", "NAME,SIZE,TRAN,MODEL"]).splitlines() if " usb " in " " + l + " "]
+auto_active = run(["systemctl", "is-active", "surface-auto-cool"]) == "active"
+auto_conf = rd("/etc/surface-auto-cool.conf", "")
+auto_cool_ok = auto_active and ("ENABLED=true" in auto_conf)
+auto_gov_ok = auto_active and ("AUTO_GOV=true" in auto_conf)
+boot_def = "linux-surface" in rd("/etc/default/limine", "")
+bt_audio_ok = os.path.exists(os.path.expanduser("~/.config/pipewire/pipewire.conf.d/51-surface-smooth-audio.conf"))
+bt_prio_ok = run(["systemctl", "--user", "is-active", "surface-audio-priority.timer"]) == "active"
+print(json.dumps({
+    "ok": True,
+    "tempC": temp_c,
+    "turboOn": nt == "0",
+    "gov": gov,
+    "profile": run(["powerprofilesctl", "get"]),
+    "thermald": run(["systemctl", "is-active", "thermald"]) == "active",
+    "bt": run(["systemctl", "is-active", "bluetooth"]) == "active",
+    "marvellFix": os.path.exists("/etc/modprobe.d/surface-marvell.conf"),
+    "wakeHook": os.path.exists("/usr/lib/systemd/system-sleep/surface-resume.sh"),
+    "wifiPs": "on" in run(["iw", "dev", "wlp1s0", "get", "power_save"]),
+    "bootDefault": boot_def,
+    "autoCoolInstalled": auto_cool_ok,
+    "autoGovInstalled": auto_gov_ok,
+    "btAudioFix": bt_audio_ok and bt_prio_ok,
+    "batPct": cap,
+    "batStatus": bst,
+    "acOnline": ac,
+    "powerW": pw,
+    "batHealth": hp,
+    "batCycles": cyc,
+    "ssid": ssid,
+    "btDevs": btd[:4],
+    "usbDisks": usbs[:4],
+}))
+""".trimIndent()
+        val res = exec(cfg, "python3 -", stdin = py, timeoutMs = 8000)
+        if (res.exitCode != 0 || res.stdout.isBlank()) return DiagData(ok = false)
+        return try {
+            val j = JSONObject(res.stdout.trim())
+            val btArr = j.optJSONArray("btDevs") ?: JSONArray()
+            val usbArr = j.optJSONArray("usbDisks") ?: JSONArray()
+            DiagData(
+                ok = j.optBoolean("ok", false),
+                tempC = j.optInt("tempC", 0),
+                turboOn = j.optBoolean("turboOn", false),
+                gov = j.optString("gov", ""),
+                profile = j.optString("profile", ""),
+                thermald = j.optBoolean("thermald", false),
+                bt = j.optBoolean("bt", false),
+                marvellFix = j.optBoolean("marvellFix", false),
+                wakeHook = j.optBoolean("wakeHook", false),
+                wifiPs = j.optBoolean("wifiPs", false),
+                bootDefault = j.optBoolean("bootDefault", false),
+                autoCoolInstalled = j.optBoolean("autoCoolInstalled", false),
+                autoGovInstalled = j.optBoolean("autoGovInstalled", false),
+                btAudioFix = j.optBoolean("btAudioFix", false),
+                batPct = j.optInt("batPct", 0),
+                batStatus = j.optString("batStatus", "Unknown"),
+                acOnline = j.optBoolean("acOnline", false),
+                powerW = j.optDouble("powerW", 0.0),
+                batHealth = j.optInt("batHealth", 0),
+                batCycles = j.optInt("batCycles", 0),
+                ssid = j.optString("ssid", ""),
+                btDevs = List(btArr.length()) { btArr.optString(it) },
+                usbDisks = List(usbArr.length()) { usbArr.optString(it) }
+            )
+        } catch (_: Exception) {
+            DiagData(ok = false)
+        }
+    }
+
+    suspend fun sendInput(cfg: ConnectionConfig, path: String, payload: JSONObject): Boolean {
+        val cmd = "curl -sf -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:8798$path"
+        val res = exec(cfg, cmd, stdin = payload.toString(), timeoutMs = 3000)
+        return res.exitCode == 0
+    }
+
+    suspend fun fetchOmarchyMenu(cfg: ConnectionConfig, parentId: String, query: String): OmarchyMenuResult {
+        val py = """
+import json, os, re, sys
+parent = sys.argv[1] or "root"
+query = (sys.argv[2] if len(sys.argv) > 2 else "").strip().lower()
+def load_jsonc(path):
+    if not os.path.exists(path):
+        return {}
+    raw = open(path, encoding="utf-8", errors="ignore").read()
+    lines = [l for l in raw.splitlines() if not l.lstrip().startswith("//")]
+    txt = re.sub(r",(\s*[}\]])", r"\1", "\n".join(lines))
+    try:
+        d = json.loads(txt)
+        return d.get("items", d) if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+base = os.path.expanduser("~/omarchy/default/omarchy/omarchy-menu.jsonc")
+ext  = os.path.expanduser("~/.config/omarchy/extensions/omarchy-menu.jsonc")
+i18n_path = os.path.expanduser("~/omarchy/default/i18n/de/menu.json")
+merged = {}
+for src in (load_jsonc(base), load_jsonc(ext)):
+    for k, v in src.items():
+        if isinstance(v, dict):
+            cur = dict(merged.get(k, {}))
+            cur.update(v)
+            merged[k] = cur
+i18n = {}
+if os.path.exists(i18n_path):
+    try:
+        i18n = json.load(open(i18n_path, encoding="utf-8"))
+    except Exception:
+        pass
+has_children = set()
+for k, v in merged.items():
+    p = v.get("parent")
+    if p is None:
+        p = k.rsplit(".", 1)[0] if "." in k else "root"
+    has_children.add(p)
+items = []
+for k, v in merged.items():
+    if k == "root":
+        continue
+    p = v.get("parent")
+    if p is None:
+        p = k.rsplit(".", 1)[0] if "." in k else "root"
+    label = (i18n.get(k, {}).get("label") if isinstance(i18n.get(k), dict) else None) or v.get("label") or k
+    action = v.get("action") or ""
+    target = v.get("target") or ""
+    is_menu = (not action) and (not target) and (k in has_children)
+    if k == "apps":
+        is_menu = False
+    entry = {
+        "id": k, "parent": p, "label": label, "enLabel": v.get("label") or k,
+        "kind": "menu" if is_menu else ("link" if target else "action"),
+        "action": action, "target": target
+    }
+    if query:
+        if query in (label + " " + entry["enLabel"] + " " + k).lower():
+            items.append(entry)
+    elif p == parent:
+        items.append(entry)
+parent_label = (i18n.get(parent, {}).get("label") if isinstance(i18n.get(parent), dict) else None) or merged.get(parent, {}).get("label") or ("Omarchy Menü" if parent == "root" else parent)
+up_parent = "" if parent == "root" else (parent.rsplit(".", 1)[0] if "." in parent else "root")
+print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up": up_parent, "items": items[:60]}, ensure_ascii=False))
+""".trimIndent()
+        val res = exec(cfg, "python3 - ${shQuote(parentId)} ${shQuote(query)}", stdin = py, timeoutMs = 8000)
+        if (res.exitCode != 0 || res.stdout.isBlank()) return OmarchyMenuResult(ok = false, parent = parentId)
+        return try {
+            val j = JSONObject(res.stdout.trim())
+            val arr = j.optJSONArray("items") ?: JSONArray()
+            val list = List(arr.length()) { idx ->
+                val o = arr.getJSONObject(idx)
+                OmarchyMenuItem(
+                    id = o.optString("id"),
+                    parent = o.optString("parent"),
+                    label = o.optString("label"),
+                    kind = o.optString("kind"),
+                    action = o.optString("action"),
+                    target = o.optString("target")
+                )
+            }
+            OmarchyMenuResult(
+                ok = j.optBoolean("ok", false),
+                parent = j.optString("parent", parentId),
+                parentLabel = j.optString("parentLabel", "Omarchy Menü"),
+                up = j.optString("up", ""),
+                items = list
+            )
+        } catch (_: Exception) {
+            OmarchyMenuResult(ok = false, parent = parentId)
+        }
+    }
+
+    suspend fun runOmarchyAction(cfg: ConnectionConfig, action: String, arg: String = "root"): Boolean {
+        val safeArg = arg.replace(Regex("[^a-zA-Z0-9._-]"), "").ifBlank { "root" }
+        val inner = when (action) {
+            "menu" -> "omarchy-shell shell toggle omarchy.menu '{\"menu\":\"root\"}' >/dev/null 2>&1 &"
+            "summon" -> "omarchy-shell shell summon omarchy.menu '{\"menu\":\"$safeArg\"}' >/dev/null 2>&1 &"
+            "hide" -> "omarchy-shell shell hide omarchy.menu >/dev/null 2>&1 &"
+            else -> return false
+        }
+        return exec(cfg, "$ENV_PREFIX $inner", timeoutMs = 5000).exitCode == 0
+    }
+
+    suspend fun runOmarchyMenuItem(cfg: ConnectionConfig, actionCmd: String): Boolean {
+        if (actionCmd.isBlank()) return false
+        val cmd = "$ENV_PREFIX setsid nohup bash -lc ${shQuote(actionCmd)} >/dev/null 2>&1 </dev/null &"
+        return exec(cfg, cmd, timeoutMs = 5000).exitCode == 0
+    }
+
+    suspend fun captureScreenshot(cfg: ConnectionConfig): ByteArray? {
+        return execRawBytes(cfg, "$ENV_PREFIX grim -s 0.35 -t png -", timeoutMs = 10000)
+    }
+
+    suspend fun listRemoteFiles(cfg: ConnectionConfig, dir: String): RemoteFilesResult = withContext(Dispatchers.IO) {
+        try {
+            val sess = ensureSession(cfg)
+            val sftp = sess.openChannel("sftp") as ChannelSftp
+            sftp.connect(5000)
+            val targetDir = dir.ifBlank { "/home/${cfg.user}" }
+            @Suppress("UNCHECKED_CAST")
+            val entries = sftp.ls(targetDir) as Vector<ChannelSftp.LsEntry>
+            val items = mutableListOf<RemoteFileEntry>()
+            for (e in entries) {
+                val name = e.filename
+                if (name == "." || name == "..") continue
+                val isDir = e.attrs.isDir
+                val fullPath = if (targetDir == "/") "/$name" else "$targetDir/$name"
+                val sizeText = if (isDir) "" else formatBytes(e.attrs.size)
+                items.add(RemoteFileEntry(name = name, path = fullPath, isDir = isDir, sizeText = sizeText))
+            }
+            sftp.disconnect()
+            items.sortWith(compareByDescending<RemoteFileEntry> { it.isDir }.thenBy { it.name.lowercase() })
+
+            val parent = if (targetDir == "/") "/" else targetDir.trimEnd('/').substringBeforeLast('/', "").ifBlank { "/" }
+            val dfRes = exec(cfg, "df -BG / | tail -n 1 | awk '{print \$3\" \"\$2\" \"\$5}'; [ -d /run/media/\$(whoami) ] && echo /run/media/\$(whoami) || echo /run/media", timeoutMs = 4000)
+            var used = 0
+            var total = 0
+            var pct = 0
+            var mediaDir = "/run/media"
+            val lines = dfRes.stdout.trim().lines()
+            if (lines.isNotEmpty()) {
+                val parts = lines[0].trim().split(Regex("\\s+"))
+                if (parts.size >= 3) {
+                    used = parts[0].removeSuffix("G").toIntOrNull() ?: 0
+                    total = parts[1].removeSuffix("G").toIntOrNull() ?: 0
+                    pct = parts[2].removeSuffix("%").toIntOrNull() ?: 0
+                }
+            }
+            if (lines.size >= 2 && lines[1].isNotBlank()) {
+                mediaDir = lines[1].trim()
+            }
+
+            RemoteFilesResult(
+                ok = true,
+                dir = targetDir,
+                parent = parent,
+                diskUsedGb = used,
+                diskTotalGb = total,
+                diskPct = pct,
+                mediaDir = mediaDir,
+                items = items
+            )
+        } catch (e: Exception) {
+            RemoteFilesResult(ok = false, dir = dir, error = e.message ?: "SFTP-Fehler")
+        }
+    }
+
+    suspend fun downloadFile(cfg: ConnectionConfig, remotePath: String, destOut: OutputStream): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val sess = ensureSession(cfg)
+                val sftp = sess.openChannel("sftp") as ChannelSftp
+                sftp.connect(5000)
+                try {
+                    sftp.get(remotePath, destOut)
+                } finally {
+                    sftp.disconnect()
+                }
+            }
+        }
+
+    suspend fun uploadFile(cfg: ConnectionConfig, remoteDir: String, fileName: String, srcIn: InputStream): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val sess = ensureSession(cfg)
+                val sftp = sess.openChannel("sftp") as ChannelSftp
+                sftp.connect(5000)
+                try {
+                    val dest = if (remoteDir == "/") "/$fileName" else "$remoteDir/$fileName"
+                    sftp.put(srcIn, dest)
+                } finally {
+                    sftp.disconnect()
+                }
+            }
+        }
+
+    suspend fun findUsbTetherHost(monitorPort: Int = 8799): String? = withContext(Dispatchers.IO) {
+        try {
+            val prefixes = mutableListOf<String>()
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            while (ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                val name = iface.name.lowercase()
+                if (name.startsWith("rndis") || name.startsWith("usb") || name.startsWith("ncm")) {
+                    val addrs = iface.inetAddresses
+                    while (addrs.hasMoreElements()) {
+                        val a = addrs.nextElement()
+                        if (a is Inet4Address && !a.isLoopbackAddress) {
+                            val ip = a.hostAddress ?: continue
+                            val prefix = ip.substringBeforeLast('.')
+                            prefixes.add(prefix)
+                        }
+                    }
+                }
+            }
+            for (prefix in prefixes.distinct()) {
+                // Fast probe common DHCP addresses first, then scan
+                for (last in 2..254) {
+                    val cand = "$prefix.$last"
+                    try {
+                        val conn = (URL("http://$cand:$monitorPort/status").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 120
+                            readTimeout = 120
+                        }
+                        if (conn.responseCode in 200..299) {
+                            conn.disconnect()
+                            return@withContext cand
+                        }
+                        conn.disconnect()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun formatBytes(bytes: Long): String {
+        return when {
+            bytes < 1024 -> "$bytes B"
+            bytes < 1024 * 1024 -> String.format("%.1f KB", bytes / 1024.0)
+            bytes < 1024L * 1024L * 1024L -> String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+            else -> String.format("%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+        }
+    }
+
+    fun shQuote(s: String): String = "'" + s.replace("'", "'\"'\"'") + "'"
+}

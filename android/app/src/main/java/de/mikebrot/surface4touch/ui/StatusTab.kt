@@ -1,0 +1,533 @@
+package de.mikebrot.surface4touch.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.mikebrot.surface4touch.model.ConnectionConfig
+import de.mikebrot.surface4touch.model.DiagData
+import de.mikebrot.surface4touch.model.MonitorStatus
+import de.mikebrot.surface4touch.model.TouchSettings
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+fun StatusTab(
+    config: ConnectionConfig,
+    status: MonitorStatus,
+    diag: DiagData,
+    touch: TouchSettings,
+    statusMsg: String,
+    chargeLimit: Int,
+    chargeAlertOn: Boolean,
+    cpuMaxPct: Int,
+    autoCoolTemp: Int,
+    autoCoolOn: Boolean,
+    autoGovOn: Boolean,
+    onTouchChange: (TouchSettings) -> Unit,
+    onChargeLimitChange: (Int) -> Unit,
+    onChargeAlertToggle: () -> Unit,
+    onCpuMaxPctChange: (Int) -> Unit,
+    onAutoCoolTempChange: (Int) -> Unit,
+    onAutoCoolToggle: () -> Unit,
+    onAutoGovToggle: () -> Unit,
+    onApplyTouch: () -> Unit,
+    onRunCpuProfile: (String, Boolean) -> Unit,
+    onApplyCpuLimit: () -> Unit,
+    onSetGovernor: (String) -> Unit,
+    onInstallAutoCool: () -> Unit,
+    onInstallMarvellWake: () -> Unit,
+    onBluetoothReset: () -> Unit,
+    onBtAudioFix: () -> Unit,
+    onWifiPsOff: () -> Unit,
+    onUsbEject: () -> Unit,
+    onHibernate: () -> Unit,
+    onRestartIptsd: () -> Unit,
+    onSetBootDefault: () -> Unit,
+    onRebootSurface: () -> Unit,
+    onSwitchWifi: () -> Unit,
+    onScanUsbTether: () -> Unit,
+    onSaveConfig: (ConnectionConfig) -> Unit,
+    onImportSshKey: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val online = status.online
+    val touchOk = online && status.touchOk
+    val surfaceKernel = online && status.isSurfaceKernel
+    val iptsdOk = online && status.iptsdActive
+    val touchFound = online && status.touchFound
+    val diagOk = diag.ok
+    val tempHigh = diagOk && diag.tempC >= 68
+    val btBad = diagOk && !diag.bt
+    val thermaldBad = diagOk && !diag.thermald
+    val marvellMissing = diagOk && !diag.marvellFix
+    val wakeMissing = diagOk && !diag.wakeHook
+    val marvellWakeInstalled = diagOk && !marvellMissing && !wakeMissing
+    val wifiPsOn = diagOk && diag.wifiPs
+    val batLimitReached = diagOk && chargeAlertOn && diag.acOnline && diag.batPct >= chargeLimit
+    val batLow = diagOk && !diag.acOnline && diag.batPct in 1..20
+
+    val issues = buildList {
+        if (!online) add("Surface nicht erreichbar (offline oder Port 8799 aus)" to SurfaceColors.Red)
+        if (online && !surfaceKernel) add("Falscher Kernel aktiv — in linux-surface neu starten" to SurfaceColors.Red)
+        if (online && !iptsdOk) add("Touch-Dienst iptsd läuft nicht" to SurfaceColors.Red)
+        if (online && !touchFound) add("Kein Touchscreen-Eingabegerät erkannt" to SurfaceColors.Red)
+        if (tempHigh) add("CPU warm (${diag.tempC} °C) — Kühl-Modus testen" to SurfaceColors.Yellow)
+        if (btBad) add("Bluetooth-Dienst ist aus — Bluetooth Reset nutzen" to SurfaceColors.Red)
+        if (thermaldBad) add("Überhitzungsschutz thermald läuft nicht" to SurfaceColors.Red)
+        if (marvellMissing) add("Marvell WLAN/BT-Fix fehlt noch" to SurfaceColors.Yellow)
+        if (wakeMissing) add("Standby Wake-Fix fehlt noch" to SurfaceColors.Yellow)
+        if (wifiPsOn) add("WLAN-Stromsparmodus ist an" to SurfaceColors.Yellow)
+        if (batLimitReached) add("Ladeziel erreicht (${diag.batPct}% / Ziel $chargeLimit%)" to SurfaceColors.Accent)
+        if (batLow) add("Akku niedrig (${diag.batPct}%) — bitte laden" to SurfaceColors.Red)
+    }
+
+    var editingConn by remember { mutableStateOf(false) }
+    var editHost by remember(config) { mutableStateOf(config.host) }
+    var editPort by remember(config) { mutableStateOf(config.sshPort.toString()) }
+    var editUser by remember(config) { mutableStateOf(config.user) }
+    var editPass by remember(config) { mutableStateOf(config.password) }
+    var editSudoPass by remember(config) { mutableStateOf(config.sudoPassword) }
+    var editUseKey by remember(config) { mutableStateOf(config.useKeyAuth) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Live Header
+        SurfaceCard(
+            borderColor = when {
+                touchOk -> SurfaceColors.Green
+                online -> SurfaceColors.Yellow
+                else -> SurfaceColors.Red
+            }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Surface Pro 4 Touch",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SurfaceColors.Foreground
+                )
+                Text(
+                    text = if (touchOk) "TOUCH OK" else if (online) "PRÜFEN" else "OFFLINE",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (touchOk) SurfaceColors.Green else if (online) SurfaceColors.Yellow else SurfaceColors.Red
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (online) {
+                    "Verbunden mit ${status.hostname.ifBlank { config.host }} (${config.user}@${config.host})"
+                } else {
+                    "Keine Antwort von ${config.host}:${config.monitorPort}"
+                },
+                fontSize = 12.sp,
+                color = SurfaceColors.Muted
+            )
+            if (diagOk) {
+                Text(
+                    text = "CPU ${diag.tempC} °C · Akku ${diag.batPct}% · ${diag.profile.ifBlank { "—" }}",
+                    fontSize = 12.sp,
+                    color = SurfaceColors.Foreground
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(text = statusMsg, fontSize = 12.sp, color = SurfaceColors.Accent)
+        }
+
+        // Erkannte Probleme
+        SurfaceCard(
+            borderColor = if (issues.isNotEmpty()) SurfaceColors.Yellow else SurfaceColors.Green,
+            backgroundColor = if (issues.isNotEmpty()) SurfaceColors.Red.copy(alpha = 0.08f) else SurfaceColors.Green.copy(alpha = 0.08f)
+        ) {
+            Text(
+                text = if (issues.isNotEmpty()) "ERKANNTE PROBLEME (${issues.size})" else "STATUS: ALLES OK",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (issues.isNotEmpty()) SurfaceColors.Yellow else SurfaceColors.Green
+            )
+            Spacer(Modifier.height(6.dp))
+            if (issues.isEmpty()) {
+                Text(
+                    text = if (diagOk) {
+                        "• Keine offenen Probleme — CPU ${diag.tempC} °C (${diag.profile}), Touch, WLAN & BT bereit"
+                    } else {
+                        "• Touch, Kernel und Dienst laufen einwandfrei"
+                    },
+                    fontSize = 12.sp,
+                    color = SurfaceColors.Green
+                )
+            } else {
+                issues.forEach { (txt, col) ->
+                    Text(text = "• $txt", fontSize = 12.sp, color = col)
+                }
+            }
+        }
+
+        // Installations-Uebersicht
+        SurfaceCard {
+            Text(
+                text = "INSTALLIERTE FIXES & DIENSTE",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = SurfaceColors.Accent
+            )
+            Spacer(Modifier.height(8.dp))
+            StatusBadgeRow("Touch & Kernel", touchOk, "Boot-Standard", diagOk && diag.bootDefault)
+            StatusBadgeRow("Marvell & Wake", marvellWakeInstalled, "BT-Audio Fix", diagOk && diag.btAudioFix)
+            StatusBadgeRow("Auto-Kühlung", diagOk && diag.autoCoolInstalled, "Auto-Governor", diagOk && diag.autoGovInstalled)
+            StatusBadgeRow("Thermald aktiv", diagOk && !thermaldBad, "WLAN PowerSave aus", diagOk && !wifiPsOn)
+        }
+
+        // Akku & Ladekontrolle
+        SurfaceCard(
+            borderColor = when {
+                batLow -> SurfaceColors.Red
+                batLimitReached -> SurfaceColors.Yellow
+                else -> SurfaceColors.Border
+            }
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("AKKU & LADEKONTROLLE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
+                Text(
+                    text = if (diagOk) "${diag.batPct}% · ${if (diag.acOnline) "Netzteil" else "Akku"}" else "—",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (batLow) SurfaceColors.Red else if (batLimitReached) SurfaceColors.Yellow else SurfaceColors.Green
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { (diag.batPct.coerceIn(0, 100)) / 100f },
+                modifier = Modifier.fillMaxWidth().height(8.dp),
+                color = if (batLow) SurfaceColors.Red else if (batLimitReached) SurfaceColors.Yellow else SurfaceColors.Green,
+                trackColor = SurfaceColors.CardSoft
+            )
+            Spacer(Modifier.height(8.dp))
+            InfoRow("Status / Leistung", if (diagOk) "${diag.batStatus} · ${diag.powerW} W" else "—")
+            InfoRow("Akku-Gesundheit / Zyklen", if (diagOk) "${diag.batHealth}% · ${diag.batCycles} Zyklen" else "—")
+            Spacer(Modifier.height(6.dp))
+            SliderRow("Ladelimit-Warnung", "$chargeLimit%", chargeLimit.toFloat(), 50f..100f, 9) {
+                onChargeLimitChange((it / 5f).roundToInt() * 5)
+            }
+            ActionBtn(
+                text = if (chargeAlertOn) "Lade-Warnung bei $chargeLimit%: AN" else "Lade-Warnung: AUS",
+                color = if (chargeAlertOn) SurfaceColors.Green else SurfaceColors.Muted,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onChargeAlertToggle
+            )
+        }
+
+        // Touch-Fokus & Einstellungen
+        SurfaceCard {
+            Text("TOUCH-FOKUS & EINSTELLUNGEN", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn("Finger (grob)", SurfaceColors.Green, Modifier.weight(1f)) {
+                    onTouchChange(touch.copy(actThresh = 18, deactThresh = 14, stabHundredths = 25, sizeMaxTenths = 28, overshootTenths = 10, disableOnPalm = true, disableOnStylus = true))
+                }
+                ActionBtn("Fokus (präzise)", SurfaceColors.Accent, Modifier.weight(1f)) {
+                    onTouchChange(touch.copy(actThresh = 26, deactThresh = 20, stabHundredths = 14, sizeMaxTenths = 15, overshootTenths = 3, disableOnPalm = true, disableOnStylus = true))
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn("Standard", SurfaceColors.Muted, Modifier.weight(1f)) {
+                    onTouchChange(TouchSettings())
+                }
+                ActionBtn("Sensibel", SurfaceColors.Yellow, Modifier.weight(1f)) {
+                    onTouchChange(touch.copy(actThresh = 16, deactThresh = 12, stabHundredths = 3, sizeMaxTenths = 22, overshootTenths = 6, disableOnPalm = true, disableOnStylus = true))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            SliderRow("Fokus-Stabilisierung", String.format(Locale.US, "%.2f cm", touch.stabHundredths / 100.0), touch.stabHundredths.toFloat(), 2f..30f) {
+                onTouchChange(touch.copy(stabHundredths = it.roundToInt()))
+            }
+            SliderRow("Fingerspitzen-Filter", String.format(Locale.US, "%.1f cm", touch.sizeMaxTenths / 10.0), touch.sizeMaxTenths.toFloat(), 10f..30f) {
+                onTouchChange(touch.copy(sizeMaxTenths = it.roundToInt()))
+            }
+            SliderRow("Empfindlichkeit", "${touch.actThresh}", touch.actThresh.toFloat(), 8f..45f) {
+                val a = it.roundToInt()
+                onTouchChange(touch.copy(actThresh = a, deactThresh = minOf(touch.deactThresh, a)))
+            }
+            SliderRow("Loslass-Schwelle", "${touch.deactThresh}", touch.deactThresh.toFloat(), 6f..40f) {
+                val d = it.roundToInt()
+                onTouchChange(touch.copy(deactThresh = d, actThresh = maxOf(touch.actThresh, d)))
+            }
+            SliderRow("Rand-Toleranz", String.format(Locale.US, "%.1f cm", touch.overshootTenths / 10.0), touch.overshootTenths.toFloat(), 0f..20f) {
+                onTouchChange(touch.copy(overshootTenths = it.roundToInt()))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(if (touch.disableOnPalm) "Handballen: AN" else "Handballen: AUS", if (touch.disableOnPalm) SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
+                    onTouchChange(touch.copy(disableOnPalm = !touch.disableOnPalm))
+                }
+                ActionBtn(if (touch.disableOnStylus) "Stift-Sperre: AN" else "Stift-Sperre: AUS", if (touch.disableOnStylus) SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
+                    onTouchChange(touch.copy(disableOnStylus = !touch.disableOnStylus))
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(if (touch.touchEnabled) "Touch: AN" else "Touch: AUS", if (touch.touchEnabled) SurfaceColors.Green else SurfaceColors.Red, Modifier.weight(1f)) {
+                    onTouchChange(touch.copy(touchEnabled = !touch.touchEnabled))
+                }
+                ActionBtn(if (touch.stylusEnabled) "Stift: AN" else "Stift: AUS", if (touch.stylusEnabled) SurfaceColors.Green else SurfaceColors.Red, Modifier.weight(1f)) {
+                    onTouchChange(touch.copy(stylusEnabled = !touch.stylusEnabled))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            ActionBtn("Auf Surface anwenden", SurfaceColors.Green, Modifier.fillMaxWidth(), onClick = onApplyTouch)
+        }
+
+        // Prozessor & Kuehlung
+        SurfaceCard {
+            Text("PROZESSOR & ÜBERHITZUNGSSCHUTZ", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val coolActive = diag.profile == "power-saver" && !diag.turboOn
+                ActionBtn(if (coolActive) "✓ Kühl (Turbo aus)" else "Kühl (Turbo aus)", if (coolActive) SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
+                    onRunCpuProfile("power-saver", false)
+                }
+                ActionBtn(if (diag.profile == "balanced") "✓ Ausgewogen" else "Ausgewogen", if (diag.profile == "balanced") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
+                    onRunCpuProfile("balanced", true)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(if (diag.profile == "performance") "✓ Leistung" else "Leistung", if (diag.profile == "performance") SurfaceColors.Red else SurfaceColors.Muted, Modifier.weight(1f)) {
+                    onRunCpuProfile("performance", true)
+                }
+                ActionBtn(if (diag.gov == "powersave") "✓ Gov: Powersave" else "Gov: Powersave", if (diag.gov == "powersave") SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
+                    onSetGovernor("powersave")
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            ActionBtn(
+                if (diag.gov == "performance") "✓ Gov: Performance" else "Gov: Performance",
+                if (diag.gov == "performance") SurfaceColors.Yellow else SurfaceColors.Muted,
+                Modifier.fillMaxWidth()
+            ) { onSetGovernor("performance") }
+            Spacer(Modifier.height(8.dp))
+            SliderRow("Max. CPU-Leistung (Intel P-State)", "$cpuMaxPct%", cpuMaxPct.toFloat(), 30f..100f) {
+                onCpuMaxPctChange((it / 5f).roundToInt() * 5)
+            }
+            ActionBtn("CPU-Limit ($cpuMaxPct%) anwenden", SurfaceColors.Accent, Modifier.fillMaxWidth(), onClick = onApplyCpuLimit)
+            Spacer(Modifier.height(8.dp))
+            SliderRow("Auto-Kühlung ab Temperatur", "$autoCoolTemp °C", autoCoolTemp.toFloat(), 55f..90f) {
+                onAutoCoolTempChange(it.roundToInt())
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(if (autoCoolOn) "Auto-Kühl: AN" else "Auto-Kühl: AUS", if (autoCoolOn) SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f), onClick = onAutoCoolToggle)
+                ActionBtn(if (autoGovOn) "Auto-Gov: AN" else "Auto-Gov: AUS", if (autoGovOn) SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f), onClick = onAutoGovToggle)
+            }
+            Spacer(Modifier.height(6.dp))
+            val autoInst = diagOk && (diag.autoCoolInstalled || diag.autoGovInstalled)
+            ActionBtn(
+                if (autoInst) "✓ Auto-Regelung aktiv (aktualisieren)" else "○ Auto-Regelung installieren",
+                if (autoInst) SurfaceColors.Green else SurfaceColors.Yellow,
+                Modifier.fillMaxWidth(),
+                onClick = onInstallAutoCool
+            )
+        }
+
+        // Verbindungen
+        SurfaceCard {
+            Text("VERBINDUNGEN: WLAN, BLUETOOTH & USB", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
+            Spacer(Modifier.height(6.dp))
+            InfoRow("WLAN", if (diagOk) diag.ssid.ifBlank { config.host } else "—")
+            InfoRow("Bluetooth", if (diagOk) if (diag.btDevs.isNotEmpty()) diag.btDevs.joinToString(", ") else "Keines" else "—")
+            InfoRow("USB-Laufwerke", if (diagOk) if (diag.usbDisks.isNotEmpty()) "${diag.usbDisks.size} angeschlossen" else "Keine" else "—")
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(if (marvellWakeInstalled) "✓ Marvell & Wake" else "○ Marvell & Wake", if (marvellWakeInstalled) SurfaceColors.Green else SurfaceColors.Yellow, Modifier.weight(1f), onClick = onInstallMarvellWake)
+                ActionBtn("Bluetooth Reset", SurfaceColors.Accent, Modifier.weight(1f), onClick = onBluetoothReset)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(if (diagOk && diag.btAudioFix) "✓ BT-Audio Fix" else "○ BT-Audio Fix", if (diagOk && diag.btAudioFix) SurfaceColors.Green else SurfaceColors.Yellow, Modifier.weight(1f), onClick = onBtAudioFix)
+                ActionBtn(if (diagOk && !wifiPsOn) "✓ WLAN PowerSave" else "○ WLAN PowerSave", if (diagOk && !wifiPsOn) SurfaceColors.Green else SurfaceColors.Yellow, Modifier.weight(1f), onClick = onWifiPsOff)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn("USB auswerfen", SurfaceColors.Yellow, Modifier.weight(1f), onClick = onUsbEject)
+                ActionBtn("Ruhezustand", SurfaceColors.Muted, Modifier.weight(1f), onClick = onHibernate)
+            }
+        }
+
+        // Fernsteuerung
+        SurfaceCard {
+            Text("SURFACE FERNSTEUERUNG", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(if (diagOk && diag.bootDefault) "✓ Boot: Surface" else "○ Boot: Surface", if (diagOk && diag.bootDefault) SurfaceColors.Green else SurfaceColors.Yellow, Modifier.weight(1f), onClick = onSetBootDefault)
+                ActionBtn("iptsd Neustart", SurfaceColors.Yellow, Modifier.weight(1f), onClick = onRestartIptsd)
+                ActionBtn("Neustart", SurfaceColors.Red, onClick = onRebootSurface)
+            }
+        }
+
+        // Verbindung & SSH Login
+        SurfaceCard {
+            Text("VERBINDUNG: ${config.connMode} (${config.user}@${config.host})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(if (config.connMode == "WLAN") "● WLAN" else "WLAN", if (config.connMode == "WLAN") SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f), onClick = onSwitchWifi)
+                ActionBtn(if (config.connMode == "USB") "● USB-Tethering" else "USB-Tethering", if (config.connMode == "USB") SurfaceColors.Green else SurfaceColors.Accent, Modifier.weight(1f), onClick = onScanUsbTether)
+            }
+            Spacer(Modifier.height(8.dp))
+            if (editingConn) {
+                OutlinedTextField(value = editHost, onValueChange = { editHost = it }, label = { Text("Surface IP") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(value = editUser, onValueChange = { editUser = it }, label = { Text("Benutzer") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = editPort, onValueChange = { editPort = it }, label = { Text("SSH-Port") }, singleLine = true, modifier = Modifier.weight(0.5f))
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionBtn(if (!editUseKey) "● Passwort" else "Passwort", if (!editUseKey) SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { editUseKey = false }
+                    ActionBtn(if (editUseKey) "● SSH-Schlüssel" else "SSH-Schlüssel", if (editUseKey) SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { editUseKey = true }
+                }
+                Spacer(Modifier.height(6.dp))
+                if (!editUseKey) {
+                    OutlinedTextField(
+                        value = editPass,
+                        onValueChange = { editPass = it },
+                        label = { Text("SSH-Passwort (auch für sudo)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    ActionBtn(
+                        text = if (config.privateKeyPem.isNotBlank()) "✓ SSH-Schlüssel geladen (neu wählen)" else "SSH-Schlüsseldatei importieren",
+                        color = if (config.privateKeyPem.isNotBlank()) SurfaceColors.Green else SurfaceColors.Yellow,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onImportSshKey
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = editSudoPass,
+                        onValueChange = { editSudoPass = it },
+                        label = { Text("Sudo-Passwort (optional für Admin-Fixes)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionBtn("Speichern", SurfaceColors.Green, Modifier.weight(1f)) {
+                        val h = editHost.trim().ifBlank { config.host }
+                        onSaveConfig(
+                            config.copy(
+                                host = h,
+                                wifiHost = if (config.connMode == "WLAN") h else config.wifiHost,
+                                sshPort = editPort.trim().toIntOrNull() ?: 22,
+                                user = editUser.trim().ifBlank { config.user },
+                                password = editPass,
+                                sudoPassword = editSudoPass,
+                                useKeyAuth = editUseKey
+                            )
+                        )
+                        editingConn = false
+                    }
+                    ActionBtn("Abbrechen", SurfaceColors.Muted, Modifier.weight(1f)) { editingConn = false }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionBtn("SSH / Login ändern", SurfaceColors.Accent, Modifier.weight(1f)) { editingConn = true }
+                    ActionBtn("Aktualisieren", SurfaceColors.Green, onClick = onRefresh)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun StatusBadgeRow(label1: String, ok1: Boolean, label2: String, ok2: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+            text = (if (ok1) "✓ " else "○ ") + label1,
+            fontSize = 12.sp,
+            color = if (ok1) SurfaceColors.Green else SurfaceColors.Yellow,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = (if (ok2) "✓ " else "○ ") + label2,
+            fontSize = 12.sp,
+            color = if (ok2) SurfaceColors.Green else SurfaceColors.Yellow,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(text = label, fontSize = 12.sp, color = SurfaceColors.Muted)
+        Text(text = value, fontSize = 12.sp, color = SurfaceColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int = 0,
+    onChange: (Float) -> Unit
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(text = label, fontSize = 12.sp, color = SurfaceColors.Foreground)
+            Text(text = valueText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = SurfaceColors.Accent)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            steps = steps,
+            colors = SliderDefaults.colors(
+                thumbColor = SurfaceColors.Accent,
+                activeTrackColor = SurfaceColors.Accent,
+                inactiveTrackColor = SurfaceColors.CardSoft
+            )
+        )
+    }
+}
