@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fast SSH-multiplexed remote mouse, keyboard & gaming pad sender."""
+"""Fast SSH-multiplexed remote mouse, keyboard & gaming pad sender with anti-backlog lock."""
+import fcntl
 import json
 import subprocess
 import sys
@@ -17,6 +18,17 @@ try:
         f.write(f"{user}@{host}\n")
 except Exception:
     pass
+
+# Drop overlapping move events immediately so dragging never queues up a backlog!
+lock_fd = None
+if action == "move":
+    try:
+        lock_fd = open("/tmp/surface-move.lock", "w")
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+    except Exception:
+        pass
 
 if action == "move" and len(args) >= 2:
     path = "/move"
@@ -61,13 +73,21 @@ ssh_cmd = [
     "-i", "/root/.ssh/surface_ed25519",
     "-o", "BatchMode=yes",
     "-o", "StrictHostKeyChecking=accept-new",
-    "-o", "ConnectTimeout=3",
+    "-o", "ConnectTimeout=2",
     "-o", "ControlMaster=auto",
     "-o", f"ControlPath={ctl}",
     "-o", "ControlPersist=300",
     f"{user}@{host}",
-    f"curl -sf -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:8798{path}",
+    f"curl -sf -m 1 -X POST -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:8798{path}",
 ]
-p = subprocess.run(ssh_cmd, input=body, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
-if p.returncode != 0:
-    sys.exit(1)
+try:
+    subprocess.run(ssh_cmd, input=body, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+except Exception:
+    pass
+finally:
+    if lock_fd is not None:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            lock_fd.close()
+        except Exception:
+            pass

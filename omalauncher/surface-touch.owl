@@ -32,6 +32,7 @@ widget "Surface Touch" {
   state padAccY = 0
   state padSens = 4 persist
   state gameSens = 4 persist
+  state padEnabled = true persist
   state msg = "Bereit für Touch-Steuerung"
 
   on usbScanOut {
@@ -375,24 +376,36 @@ widget "Surface Touch" {
           weight: 1
           gap: 8
 
-          // Top bar: Aim sensitivity & Release All
+          // Top bar: Pad ON/OFF, Aim sensitivity & Esc
           Row {
             fill: width
-            gap: 6
+            gap: 5
             Button {
-              text: "Aim 2x"
+              text: padEnabled ? "Pad: AN" : "Pad: AUS"
+              color: padEnabled ? green : red
+              onTap: {
+                padEnabled = !padEnabled
+                padAccX = 0
+                padAccY = 0
+                if !padEnabled {
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} release_all")
+                }
+              }
+            }
+            Button {
+              text: "2x"
               color: gameSens == 2 ? accent : muted
               weight: 1
               onTap: gameSens = 2
             }
             Button {
-              text: "Aim 4x"
+              text: "4x"
               color: gameSens == 4 ? accent : muted
               weight: 1
               onTap: gameSens = 4
             }
             Button {
-              text: "Aim 6x"
+              text: "6x"
               color: gameSens == 6 ? accent : muted
               weight: 1
               onTap: gameSens = 6
@@ -408,38 +421,37 @@ widget "Surface Touch" {
           Box {
             fill: true
             weight: 1
-            background: alpha(surface, 0.85)
+            background: padEnabled ? alpha(surface, 0.85) : alpha(red, 0.08)
             border: 1
-            borderColor: green
+            borderColor: padEnabled ? green : red
             radius: 16
             align: center
             padding: 10
-            onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click left")
+            onTap: {
+              if padEnabled { run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click left") }
+            }
             onDrag: {
-              padAccX = padAccX + dx * gameSens
-              padAccY = padAccY + dy * gameSens
-              if abs(padAccX) + abs(padAccY) >= 8 {
-                let mx = int(round(padAccX))
-                let my = int(round(padAccY))
-                padAccX = 0
-                padAccY = 0
-                run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+              if padEnabled {
+                padAccX = padAccX + dx * gameSens
+                padAccY = padAccY + dy * gameSens
+                if abs(padAccX) + abs(padAccY) >= 18 {
+                  let mx = int(round(padAccX))
+                  let my = int(round(padAccY))
+                  padAccX = 0
+                  padAccY = 0
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+                }
               }
             }
             onDragEnd: {
-              if abs(padAccX) >= 1 || abs(padAccY) >= 1 {
-                let mx = int(round(padAccX))
-                let my = int(round(padAccY))
-                padAccX = 0
-                padAccY = 0
-                run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
-              }
+              padAccX = 0
+              padAccY = 0
             }
             Column {
               align: center
               gap: 3
-              Text { text: "GAMING AIM / LOOK PAD"; style: label; color: green; bold: true }
-              Text { text: "Wischen = Kamera/Maus · Tippen = Feuer"; style: small; color: muted }
+              Text { text: padEnabled ? "GAMING AIM / LOOK PAD" : "PAD AUSGESCHALTET"; style: label; color: padEnabled ? green : red; bold: true }
+              Text { text: padEnabled ? "Wischen = Kamera/Maus · Tippen = Feuer" : "Oben auf Pad: AUS tippen zum Aktivieren"; style: small; color: muted }
             }
           }
 
@@ -652,24 +664,36 @@ widget "Surface Touch" {
           weight: 1
           gap: 8
 
-          // Touchpad speed selector
+          // Touchpad ON/OFF + speed selector
           Row {
             fill: width
-            gap: 6
+            gap: 5
             Button {
-              text: "Tempo 2x"
+              text: padEnabled ? "Pad: AN" : "Pad: AUS"
+              color: padEnabled ? green : red
+              onTap: {
+                padEnabled = !padEnabled
+                padAccX = 0
+                padAccY = 0
+                if !padEnabled {
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} release_all")
+                }
+              }
+            }
+            Button {
+              text: "2x"
               color: padSens == 2 ? accent : muted
               weight: 1
               onTap: padSens = 2
             }
             Button {
-              text: "Tempo 4x"
+              text: "4x"
               color: padSens == 4 ? accent : muted
               weight: 1
               onTap: padSens = 4
             }
             Button {
-              text: "Tempo 6x"
+              text: "6x"
               color: padSens == 6 ? accent : muted
               weight: 1
               onTap: padSens = 6
@@ -680,40 +704,37 @@ widget "Surface Touch" {
           Box {
             fill: true
             weight: 1
-            background: alpha(surface, 0.85)
+            background: padEnabled ? alpha(surface, 0.85) : alpha(red, 0.08)
             border: 1
-            borderColor: accent
+            borderColor: padEnabled ? accent : red
             radius: 16
             align: center
             padding: 12
             onTap: {
-              run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click left")
+              if padEnabled { run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click left") }
             }
             onDrag: {
-              padAccX = padAccX + dx * padSens
-              padAccY = padAccY + dy * padSens
-              if abs(padAccX) + abs(padAccY) >= 6 {
-                let mx = int(round(padAccX))
-                let my = int(round(padAccY))
-                padAccX = 0
-                padAccY = 0
-                run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+              if padEnabled {
+                padAccX = padAccX + dx * padSens
+                padAccY = padAccY + dy * padSens
+                if abs(padAccX) + abs(padAccY) >= 18 {
+                  let mx = int(round(padAccX))
+                  let my = int(round(padAccY))
+                  padAccX = 0
+                  padAccY = 0
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+                }
               }
             }
             onDragEnd: {
-              if abs(padAccX) >= 1 || abs(padAccY) >= 1 {
-                let mx = int(round(padAccX))
-                let my = int(round(padAccY))
-                padAccX = 0
-                padAccY = 0
-                run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
-              }
+              padAccX = 0
+              padAccY = 0
             }
             Column {
               align: center
               gap: 4
-              Text { text: "SURFACE TOUCHPAD"; style: label; color: accent; bold: true }
-              Text { text: "Wischen = Maus · Tippen = Links-Klick"; style: small; color: muted }
+              Text { text: padEnabled ? "SURFACE TOUCHPAD" : "TOUCHPAD AUSGESCHALTET"; style: label; color: padEnabled ? accent : red; bold: true }
+              Text { text: padEnabled ? "Wischen = Maus · Tippen = Links-Klick" : "Oben auf Pad: AUS tippen zum Einschalten"; style: small; color: muted }
             }
           }
 
