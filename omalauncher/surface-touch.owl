@@ -215,7 +215,7 @@ widget "Surface Touch" {
             onTap: activeTab = "status"
           }
           Button {
-            text: "Menü"
+            text: "Supermenü"
             color: activeTab == "menu" ? accent : muted
             weight: 1
             onTap: {
