@@ -1,13 +1,16 @@
-app "Surface Touch" {
+widget "Surface Touch" {
   meta {
     owl: 23
-    description: "Überwacht und steuert das Surface Pro 4 (Kernel, iptsd, Touch-Fokus, Stabilisierung & SSH-Fernsteuerung)"
-    version: "1.3.0"
+    description: "Homescreen-Widget & Vollbild-Steuerung für das Surface Pro 4 (Touch, Fokus, CPU-Kühlung, WLAN/BT & SSH)"
+    version: "1.4.0"
     license: "MIT"
     category: "system"
   }
 
-  title: "Surface Touch"
+  page: 1
+  order: 20
+  size: 3x3
+  minSize: 2x2
 
   state host = "192.168.1.100" persist
   state port = "8799" persist
@@ -46,654 +49,711 @@ app "Surface Touch" {
   let marvellMissing = diagOk && diag.marvellFix != true
   let wakeMissing = diagOk && diag.wakeHook != true
   let wifiPsOn = diagOk && diag.wifiPs == true
-  let hasIssues = !online || !surfaceKernel || !iptsdOk || !touchFound || tempHigh || btBad || thermaldBad || marvellMissing || wakeMissing || wifiPsOn
+  let issueCount = (online ? 0 : 1) + (online && !surfaceKernel ? 1 : 0) + (online && !iptsdOk ? 1 : 0) + (online && !touchFound ? 1 : 0) + (tempHigh ? 1 : 0) + (btBad ? 1 : 0) + (thermaldBad ? 1 : 0) + (marvellMissing ? 1 : 0) + (wakeMissing ? 1 : 0) + (wifiPsOn ? 1 : 0)
+  let hasIssues = issueCount > 0
   let overshootStr = fixed(overshootTenths / 10, 1)
   let stabStr = fixed(stabHundredths / 100, 2)
   let sizeMaxStr = fixed(sizeMaxTenths / 10, 1)
 
+  onTap: screen()
+
+  // Home-Screen Tile
   Column {
     fill: true
-    padding: [16, 14]
-    gap: 12
-    scroll: true
+    padding: [12, 10]
+    justify: spaceBetween
 
-    // Live Header
-    Box {
+    Row {
       fill: width
-      background: alpha(surface, 0.9)
-      border: 1
-      borderColor: touchOk ? green : (online ? yellow : red)
-      radius: 14
-      padding: 14
+      justify: spaceBetween
+      align: center
+      Text { text: "SURFACE 4"; style: label; color: accent; bold: true }
+      Text {
+        text: !online ? "OFF" : (hasIssues ? "${issueCount} HINW." : "OK")
+        style: small
+        bold: true
+        color: !online ? red : (hasIssues ? yellow : green)
+      }
+    }
 
-      Column {
-        gap: 6
-        Row {
-          fill: width
-          justify: spaceBetween
-          align: center
-          Text { text: "Surface Pro 4 Touch"; style: title; color: foreground; weight: 1 }
+    Column {
+      gap: 3
+      Text {
+        text: touchOk ? "TOUCH OK" : (online ? "PRÜFEN" : "OFFLINE")
+        style: title
+        bold: true
+        color: touchOk ? green : (online ? yellow : red)
+        maxLines: 1
+      }
+      Text {
+        text: diagOk
+          ? "CPU ${tempC} °C · ${diag.profile ?? "balanced"}"
+          : (online ? "iptsd: ${iptsdOk ? "Aktiv" : "Aus"}" : "${host}")
+        style: small
+        color: tempHigh ? yellow : foreground
+        maxLines: 1
+      }
+      Text {
+        text: !online
+          ? "Surface im WLAN suchen"
+          : (hasIssues ? (marvellMissing ? "Marvell/Wake-Fix offen" : "Status antippen") : "Touch, WLAN & BT bereit")
+        style: small
+        color: muted
+        maxLines: 1
+      }
+    }
+
+    Text { text: "Tippen für Steuerung"; style: small; color: accent; maxLines: 1 }
+  }
+
+  // Full-Screen Control Panel
+  screen {
+    title: "Surface Touch"
+
+    Column {
+      fill: true
+      padding: [16, 14]
+      gap: 12
+      scroll: true
+
+      // Live Header
+      Box {
+        fill: width
+        background: alpha(surface, 0.9)
+        border: 1
+        borderColor: touchOk ? green : (online ? yellow : red)
+        radius: 14
+        padding: 14
+
+        Column {
+          gap: 6
+          Row {
+            fill: width
+            justify: spaceBetween
+            align: center
+            Text { text: "Surface Pro 4 Touch"; style: title; color: foreground; weight: 1 }
+            Text {
+              text: touchOk ? "TOUCH OK" : (online ? "PRÜFEN" : "OFFLINE")
+              style: label
+              bold: true
+              color: touchOk ? green : (online ? yellow : red)
+            }
+          }
           Text {
-            text: touchOk ? "TOUCH OK" : (online ? "PRÜFEN" : "OFFLINE")
+            text: online
+              ? "Verbunden mit ${st.hostname ?? host} (${sshUser}@${host})"
+              : "Keine Antwort von ${host}:${port}"
+            style: small
+            color: muted
+          }
+          Text { text: msg; style: small; color: accent }
+        }
+      }
+
+      // Aktuelle Probleme oben auf einen Blick
+      Box {
+        fill: width
+        background: hasIssues ? alpha(red, 0.12) : alpha(green, 0.12)
+        border: 1
+        borderColor: hasIssues ? yellow : green
+        radius: 14
+        padding: 14
+
+        Column {
+          gap: 6
+          Text {
+            text: hasIssues ? "ERKANNTE PROBLEME" : "STATUS: ALLES OK"
             style: label
             bold: true
-            color: touchOk ? green : (online ? yellow : red)
+            color: hasIssues ? yellow : green
           }
-        }
-        Text {
-          text: online
-            ? "Verbunden mit ${st.hostname ?? host} (${sshUser}@${host})"
-            : "Keine Antwort von ${host}:${port}"
-          style: small
-          color: muted
-        }
-        Text { text: msg; style: small; color: accent }
-      }
-    }
-
-    // Aktuelle Probleme oben auf einen Blick
-    Box {
-      fill: width
-      background: hasIssues ? alpha(red, 0.12) : alpha(green, 0.12)
-      border: 1
-      borderColor: hasIssues ? yellow : green
-      radius: 14
-      padding: 14
-
-      Column {
-        gap: 6
-        Text {
-          text: hasIssues ? "ERKANNTE PROBLEME" : "STATUS: ALLES OK"
-          style: label
-          bold: true
-          color: hasIssues ? yellow : green
-        }
-        if !online {
-          Text { text: "• Surface nicht erreichbar (offline oder Monitor aus)"; style: small; color: red }
-        }
-        if online && !surfaceKernel {
-          Text { text: "• Falscher Kernel aktiv — in linux-surface neu starten"; style: small; color: red }
-        }
-        if online && !iptsdOk {
-          Text { text: "• Touch-Dienst iptsd läuft nicht"; style: small; color: red }
-        }
-        if online && !touchFound {
-          Text { text: "• Kein Touchscreen-Eingabegerät erkannt"; style: small; color: red }
-        }
-        if tempHigh {
-          Text { text: "• CPU warm (${tempC} °C) — unten Kühl-Modus (Turbo aus) testen"; style: small; color: yellow }
-        }
-        if btBad {
-          Text { text: "• Bluetooth-Dienst ist aus — unten Bluetooth Reset nutzen"; style: small; color: red }
-        }
-        if thermaldBad {
-          Text { text: "• Überhitzungsschutz thermald läuft nicht"; style: small; color: red }
-        }
-        if marvellMissing {
-          Text { text: "• Marvell WLAN/BT-Fix fehlt noch — unten Marvell & Wake-Fix tippen"; style: small; color: yellow }
-        }
-        if wakeMissing {
-          Text { text: "• Standby Wake-Fix fehlt noch — unten Marvell & Wake-Fix tippen"; style: small; color: yellow }
-        }
-        if wifiPsOn {
-          Text { text: "• WLAN-Stromsparmodus ist an (kann Abbrüche verursachen)"; style: small; color: yellow }
-        }
-        if !hasIssues {
-          Text {
-            text: diagOk
-              ? "• Keine offenen Probleme — CPU ${tempC} °C (${diag.profile ?? "balanced"}), Touch, WLAN & BT bereit"
-              : "• Touch, Kernel und Dienst laufen einwandfrei"
-            style: small
-            color: green
+          if !online {
+            Text { text: "• Surface nicht erreichbar (offline oder Monitor aus)"; style: small; color: red }
+          }
+          if online && !surfaceKernel {
+            Text { text: "• Falscher Kernel aktiv — in linux-surface neu starten"; style: small; color: red }
+          }
+          if online && !iptsdOk {
+            Text { text: "• Touch-Dienst iptsd läuft nicht"; style: small; color: red }
+          }
+          if online && !touchFound {
+            Text { text: "• Kein Touchscreen-Eingabegerät erkannt"; style: small; color: red }
+          }
+          if tempHigh {
+            Text { text: "• CPU warm (${tempC} °C) — unten Kühl-Modus (Turbo aus) testen"; style: small; color: yellow }
+          }
+          if btBad {
+            Text { text: "• Bluetooth-Dienst ist aus — unten Bluetooth Reset nutzen"; style: small; color: red }
+          }
+          if thermaldBad {
+            Text { text: "• Überhitzungsschutz thermald läuft nicht"; style: small; color: red }
+          }
+          if marvellMissing {
+            Text { text: "• Marvell WLAN/BT-Fix fehlt noch — unten Marvell & Wake-Fix tippen"; style: small; color: yellow }
+          }
+          if wakeMissing {
+            Text { text: "• Standby Wake-Fix fehlt noch — unten Marvell & Wake-Fix tippen"; style: small; color: yellow }
+          }
+          if wifiPsOn {
+            Text { text: "• WLAN-Stromsparmodus ist an (kann Abbrüche verursachen)"; style: small; color: yellow }
+          }
+          if !hasIssues {
+            Text {
+              text: diagOk
+                ? "• Keine offenen Probleme — CPU ${tempC} °C (${diag.profile ?? "balanced"}), Touch, WLAN & BT bereit"
+                : "• Touch, Kernel und Dienst laufen einwandfrei"
+              style: small
+              color: green
+            }
           }
         }
       }
-    }
 
-    // Live Status
-    Box {
-      fill: width
-      background: alpha(surface, 0.75)
-      border: 1
-      borderColor: border
-      radius: 14
-      padding: 14
-
-      Column {
-        gap: 8
-        Text { text: "LIVE-STATUS"; style: label; color: accent; bold: true }
-
-        Row {
-          fill: width
-          justify: spaceBetween
-          Text { text: "Kernel"; style: body; color: muted }
-          Text {
-            text: online ? (st.kernel ?? "unbekannt") : "—"
-            style: body
-            bold: true
-            color: surfaceKernel ? green : (online ? red : muted)
-          }
-        }
-
-        Row {
-          fill: width
-          justify: spaceBetween
-          Text { text: "Touch-Dienst (iptsd)"; style: body; color: muted }
-          Text {
-            text: online ? (iptsdOk ? "Aktiv" : (st.iptsdStatus ?? "Aus")) : "—"
-            style: body
-            bold: true
-            color: iptsdOk ? green : (online ? red : muted)
-          }
-        }
-
-        Row {
-          fill: width
-          justify: spaceBetween
-          Text { text: "Touchscreen-Gerät"; style: body; color: muted }
-          Text {
-            text: online ? (touchFound ? "Erkannt (${len(devices)})" : "Nicht gefunden") : "—"
-            style: body
-            bold: true
-            color: touchFound ? green : (online ? red : muted)
-          }
-        }
-      }
-    }
-
-    // Touch-Einstellungen & Fokus-Stabilisierung
-    Box {
-      fill: width
-      background: alpha(surface, 0.75)
-      border: 1
-      borderColor: border
-      radius: 14
-      padding: 14
-
-      Column {
-        gap: 10
-        Text { text: "TOUCH-FOKUS & EINSTELLUNGEN"; style: label; color: accent; bold: true }
-
-        // Quick Presets
-        Row {
-          fill: width
-          gap: 6
-          Button {
-            text: "Finger (grob)"
-            color: green
-            weight: 1
-            onTap: {
-              actThresh = 18
-              deactThresh = 14
-              stabHundredths = 25
-              sizeMaxTenths = 28
-              overshootTenths = 10
-              disableOnPalm = true
-              disableOnStylus = true
-              msg = "Finger-Profil: flächige Tipper zählen sicher als Klick statt Wischen"
-            }
-          }
-          Button {
-            text: "Fokus (präzise)"
-            color: accent
-            weight: 1
-            onTap: {
-              actThresh = 26
-              deactThresh = 20
-              stabHundredths = 14
-              sizeMaxTenths = 15
-              overshootTenths = 3
-              disableOnPalm = true
-              disableOnStylus = true
-              msg = "Fokus-Profil: ruhige, punktgenaue Eingabe"
-            }
-          }
-        }
-        Row {
-          fill: width
-          gap: 6
-          Button {
-            text: "Standard"
-            color: muted
-            weight: 1
-            onTap: {
-              actThresh = 24
-              deactThresh = 20
-              stabHundredths = 4
-              sizeMaxTenths = 20
-              overshootTenths = 5
-              disableOnPalm = true
-              disableOnStylus = true
-              stylusEnabled = true
-              touchEnabled = true
-              msg = "Standard-Profil geladen"
-            }
-          }
-          Button {
-            text: "Sensibel"
-            color: yellow
-            weight: 1
-            onTap: {
-              actThresh = 16
-              deactThresh = 12
-              stabHundredths = 3
-              sizeMaxTenths = 22
-              overshootTenths = 6
-              disableOnPalm = true
-              disableOnStylus = true
-              msg = "Sensibel-Profil: reagiert sehr leicht"
-            }
-          }
-        }
+      // Live Status
+      Box {
+        fill: width
+        background: alpha(surface, 0.75)
+        border: 1
+        borderColor: border
+        radius: 14
+        padding: 14
 
         Column {
-          fill: width
-          gap: 2
+          gap: 8
+          Text { text: "LIVE-STATUS"; style: label; color: accent; bold: true }
+
           Row {
             fill: width
             justify: spaceBetween
-            Text { text: "Fokus-Stabilisierung (Anti-Wackel)"; style: small; color: foreground }
-            Text { text: "${stabStr} cm"; style: small; color: accent }
+            Text { text: "Kernel"; style: body; color: muted }
+            Text {
+              text: online ? (st.kernel ?? "unbekannt") : "—"
+              style: body
+              bold: true
+              color: surfaceKernel ? green : (online ? red : muted)
+            }
           }
-          Slider {
-            value: stabHundredths
-            min: 2
-            max: 30
-            step: 1
-            live: true
-            color: accent
-            onChange: stabHundredths = int(value)
-          }
-        }
 
-        Column {
-          fill: width
-          gap: 2
           Row {
             fill: width
             justify: spaceBetween
-            Text { text: "Fingerspitzen-Filter (max. Größe)"; style: small; color: foreground }
-            Text { text: "${sizeMaxStr} cm"; style: small; color: accent }
+            Text { text: "Touch-Dienst (iptsd)"; style: body; color: muted }
+            Text {
+              text: online ? (iptsdOk ? "Aktiv" : (st.iptsdStatus ?? "Aus")) : "—"
+              style: body
+              bold: true
+              color: iptsdOk ? green : (online ? red : muted)
+            }
           }
-          Slider {
-            value: sizeMaxTenths
-            min: 10
-            max: 30
-            step: 1
-            live: true
-            color: accent
-            onChange: sizeMaxTenths = int(value)
-          }
-        }
 
-        Column {
-          fill: width
-          gap: 2
           Row {
             fill: width
             justify: spaceBetween
-            Text { text: "Empfindlichkeit (kleiner = sensibler)"; style: small; color: foreground }
-            Text { text: "${int(actThresh)}"; style: small; color: accent }
-          }
-          Slider {
-            value: actThresh
-            min: 8
-            max: 45
-            step: 1
-            live: true
-            color: accent
-            onChange: {
-              actThresh = int(value)
-              if deactThresh > actThresh { deactThresh = actThresh }
-            }
-          }
-        }
-
-        Column {
-          fill: width
-          gap: 2
-          Row {
-            fill: width
-            justify: spaceBetween
-            Text { text: "Loslass-Schwelle (Deaktivierung)"; style: small; color: foreground }
-            Text { text: "${int(deactThresh)}"; style: small; color: accent }
-          }
-          Slider {
-            value: deactThresh
-            min: 6
-            max: 40
-            step: 1
-            live: true
-            color: accent
-            onChange: {
-              deactThresh = int(value)
-              if actThresh < deactThresh { actThresh = deactThresh }
-            }
-          }
-        }
-
-        Column {
-          fill: width
-          gap: 2
-          Row {
-            fill: width
-            justify: spaceBetween
-            Text { text: "Rand-Toleranz (Overshoot)"; style: small; color: foreground }
-            Text { text: "${overshootStr} cm"; style: small; color: accent }
-          }
-          Slider {
-            value: overshootTenths
-            min: 0
-            max: 20
-            step: 1
-            live: true
-            color: accent
-            onChange: overshootTenths = int(value)
-          }
-        }
-
-        Row {
-          fill: width
-          gap: 8
-          Button {
-            text: disableOnPalm ? "Handballen: AN" : "Handballen: AUS"
-            color: disableOnPalm ? green : muted
-            weight: 1
-            onTap: disableOnPalm = !disableOnPalm
-          }
-          Button {
-            text: disableOnStylus ? "Stift-Sperre: AN" : "Stift-Sperre: AUS"
-            color: disableOnStylus ? green : muted
-            weight: 1
-            onTap: disableOnStylus = !disableOnStylus
-          }
-        }
-
-        Row {
-          fill: width
-          gap: 8
-          Button {
-            text: touchEnabled ? "Touch: AN" : "Touch: AUS"
-            color: touchEnabled ? green : red
-            weight: 1
-            onTap: touchEnabled = !touchEnabled
-          }
-          Button {
-            text: stylusEnabled ? "Stift: AN" : "Stift: AUS"
-            color: stylusEnabled ? green : red
-            weight: 1
-            onTap: stylusEnabled = !stylusEnabled
-          }
-        }
-
-        Button {
-          fill: width
-          text: "Auf Surface anwenden"
-          color: green
-          onTap: {
-            let tDis = touchEnabled ? "false" : "true"
-            let sDis = stylusEnabled ? "false" : "true"
-            let palm = disableOnPalm ? "true" : "false"
-            let stLock = disableOnStylus ? "true" : "false"
-            let act = int(actThresh)
-            let deact = int(deactThresh)
-            let ov = fixed(overshootTenths / 10, 1)
-            let stab = fixed(stabHundredths / 100, 2)
-            let szMax = fixed(sizeMaxTenths / 10, 1)
-            msg = "Übertrage Touch-Fokus-Einstellungen auf das Surface..."
-            terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"printf '[Config]\\n\\n[Touchscreen]\\nDisable = ${tDis}\\nDisableOnPalm = ${palm}\\nDisableOnStylus = ${stLock}\\nOvershoot = ${ov}\\n\\n[Contacts]\\nActivationThreshold = ${act}\\nDeactivationThreshold = ${deact}\\nPositionThresholdMin = ${stab}\\nSizeMin = 0.2\\nSizeMax = ${szMax}\\n\\n[Stylus]\\nDisable = ${sDis}\\n' | sudo tee /etc/iptsd.conf >/dev/null && for u in \\$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \\$1}'); do sudo systemctl restart \\$u; done && echo 'Touch-Fokus aktiv!'\"; echo ''; read -p 'Enter zum Schliessen...'", "Touch anwenden")
-          }
-        }
-      }
-    }
-
-    // Prozessor & Kuehlung
-    Box {
-      fill: width
-      background: alpha(surface, 0.75)
-      border: 1
-      borderColor: border
-      radius: 14
-      padding: 14
-
-      Column {
-        gap: 10
-        Text { text: "PROZESSOR & ÜBERHITZUNGSSCHUTZ"; style: label; color: accent; bold: true }
-
-        Row {
-          fill: width
-          gap: 6
-          Button {
-            text: "Kühl (Turbo aus)"
-            color: green
-            weight: 1
-            onTap: {
-              msg = "Aktiviere Kühl-Modus (Sparprofil + Intel Turbo aus)..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set power-saver && echo 1 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Kühl-Modus aktiv! Profil:' && powerprofilesctl get && echo 'CPU-Temp (mC):' && cat /sys/class/thermal/thermal_zone5/temp\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Kühl-Modus")
-            }
-          }
-          Button {
-            text: "Ausgewogen"
-            color: accent
-            weight: 1
-            onTap: {
-              msg = "Setze Surface auf Ausgewogen..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set balanced && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Ausgewogen (Turbo an)'\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Balanced")
-            }
-          }
-        }
-
-        Row {
-          fill: width
-          gap: 6
-          Button {
-            text: "Leistung"
-            color: red
-            weight: 1
-            onTap: {
-              msg = "Setze Surface auf volle Leistung..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set performance && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Leistung (Turbo an)'\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Leistung")
-            }
-          }
-          Button {
-            text: "Temp prüfen"
-            color: muted
-            weight: 1
-            onTap: {
-              msg = "Lese CPU-Temperatur und Takt vom Surface..."
-              terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo 'Profil:' \\$(powerprofilesctl get); echo 'thermald:' \\$(systemctl is-active thermald); echo 'Turbo aus (1=aus, 0=an):' \\$(cat /sys/devices/system/cpu/intel_pstate/no_turbo); for z in /sys/class/thermal/thermal_zone*; do t=\\$(cat \\$z/type 2>/dev/null); v=\\$(cat \\$z/temp 2>/dev/null); echo \\\"\\$t: \\$((v/1000)) C\\\"; done\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Temp")
+            Text { text: "Touchscreen-Gerät"; style: body; color: muted }
+            Text {
+              text: online ? (touchFound ? "Erkannt (${len(devices)})" : "Nicht gefunden") : "—"
+              style: body
+              bold: true
+              color: touchFound ? green : (online ? red : muted)
             }
           }
         }
       }
-    }
 
-    // WLAN, Bluetooth & Standby Fixes
-    Box {
-      fill: width
-      background: alpha(surface, 0.75)
-      border: 1
-      borderColor: border
-      radius: 14
-      padding: 14
+      // Touch-Einstellungen & Fokus-Stabilisierung
+      Box {
+        fill: width
+        background: alpha(surface, 0.75)
+        border: 1
+        borderColor: border
+        radius: 14
+        padding: 14
 
-      Column {
-        gap: 10
-        Text { text: "WLAN, BLUETOOTH & STANDBY"; style: label; color: accent; bold: true }
+        Column {
+          gap: 10
+          Text { text: "TOUCH-FOKUS & EINSTELLUNGEN"; style: label; color: accent; bold: true }
 
-        Row {
-          fill: width
-          gap: 8
-          Button {
-            text: "Marvell & Wake-Fix"
-            color: green
-            weight: 1
-            onTap: {
-              msg = "Installiere Marvell WLAN/BT-Fix & Standby-Wake-Hook..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"printf 'options mwifiex disable_auto_ds=1\\noptions btusb enable_autosuspend=n\\n' | sudo tee /etc/modprobe.d/surface-marvell.conf >/dev/null && printf '[device]\\nwifi.scan-rand-mac-address=no\\n' | sudo tee /etc/NetworkManager/conf.d/90-surface-marvell.conf >/dev/null && printf '#!/bin/sh\\nif [ \\\"\\$1\\\" = \\\"post\\\" ]; then\\n  iw dev wlp1s0 set power_save off 2>/dev/null || true\\n  modprobe -r btusb 2>/dev/null || true\\n  modprobe btusb 2>/dev/null || true\\n  systemctl restart bluetooth 2>/dev/null || true\\n  for u in \\$(systemctl list-units --type=service --all --no-legend \\x27iptsd*\\x27 | awk \\x27{print \\$1}\\x27); do systemctl restart \\$u 2>/dev/null || true; done\\nfi\\n' | sudo tee /usr/lib/systemd/system-sleep/surface-resume.sh >/dev/null && sudo chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh && sudo iw dev wlp1s0 set power_save off 2>/dev/null || true; echo 'Marvell WLAN, Bluetooth-Autosuspend & Standby-Fix installiert!'\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Marvell-Fix")
-            }
-          }
-          Button {
-            text: "Bluetooth Reset"
-            color: accent
-            weight: 1
-            onTap: {
-              msg = "Starte Bluetooth-Treiber und Dienst neu..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo modprobe -r btusb 2>/dev/null || true; sudo modprobe btusb && sudo systemctl restart bluetooth && bluetoothctl power on && bluetoothctl show | head -n 8\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Bluetooth")
-            }
-          }
-        }
-
-        Row {
-          fill: width
-          gap: 8
-          Button {
-            text: "WLAN PowerSave aus"
-            color: yellow
-            weight: 1
-            onTap: {
-              msg = "Schalte WLAN-Stromsparmodus auf dem Surface aus..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo iw dev wlp1s0 set power_save off && iw dev wlp1s0 get power_save && nmcli device status\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface WLAN")
-            }
-          }
-          Button {
-            text: "Ruhezustand"
-            color: muted
-            weight: 1
-            onTap: {
-              msg = "Versetze Surface in den Ruhezustand (Hibernate)..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo systemctl hibernate'", "Surface Hibernate")
-            }
-          }
-        }
-      }
-    }
-
-    // SSH Actions
-    Box {
-      fill: width
-      background: alpha(surface, 0.75)
-      border: 1
-      borderColor: border
-      radius: 14
-      padding: 14
-
-      Column {
-        gap: 10
-        Text { text: "SURFACE FERNSTEUERUNG (SSH)"; style: label; color: accent; bold: true }
-
-        Row {
-          fill: width
-          gap: 8
-          Button {
-            text: "Touch reparieren"
-            color: green
-            weight: 1
-            onTap: {
-              msg = "Starte Touchscreen-Reparatur auf dem Surface..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'bash ~/Downloads/fix-surface-touch.sh --auto'; echo ''; read -p 'Enter zum Schliessen...'", "Surface Reparatur")
-            }
-          }
-          Button {
-            text: "iptsd Neustart"
-            color: yellow
-            weight: 1
-            onTap: {
-              msg = "Starte iptsd auf dem Surface neu..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"for u in \\$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \\$1}'); do sudo systemctl restart \\$u && systemctl --no-pager --lines=4 status \\$u; done\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface iptsd")
-            }
-          }
-        }
-
-        Row {
-          fill: width
-          gap: 8
-          Button {
-            text: "Surface Shell"
-            color: muted
-            weight: 1
-            onTap: {
-              msg = "Öffne SSH-Shell auf ${sshUser}@${host}..."
-              terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)}", "Surface SSH")
-            }
-          }
-          Button {
-            text: "Neustart"
-            color: red
-            onTap: {
-              msg = "Starte Surface neu..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo reboot'", "Surface Reboot")
-            }
-          }
-        }
-      }
-    }
-
-    // Connection settings
-    Box {
-      fill: width
-      background: alpha(surface, 0.75)
-      border: 1
-      borderColor: border
-      radius: 14
-      padding: 14
-
-      Column {
-        gap: 8
-        Text { text: "VERBINDUNG (${sshUser}@${host})"; style: label; color: accent; bold: true }
-        if editing {
-          Input {
-            fill: width
-            text: editHost
-            placeholder: "Surface IP (z. B. 192.168.1.100)"
-            onChange: editHost = value
-          }
-          Input {
-            fill: width
-            text: editUser
-            placeholder: "Linux-Benutzername auf dem Surface"
-            onChange: editUser = value
-          }
+          // Quick Presets
           Row {
             fill: width
-            gap: 8
+            gap: 6
             Button {
-              text: "Speichern"
+              text: "Finger (grob)"
               color: green
               weight: 1
               onTap: {
-                if trim(editHost) != "" { host = trim(editHost) }
-                if trim(editUser) != "" { sshUser = trim(editUser) }
-                editing = false
-                msg = "Gespeichert: ${sshUser}@${host}"
-                refresh()
+                actThresh = 18
+                deactThresh = 14
+                stabHundredths = 25
+                sizeMaxTenths = 28
+                overshootTenths = 10
+                disableOnPalm = true
+                disableOnStylus = true
+                msg = "Finger-Profil: flächige Tipper zählen sicher als Klick statt Wischen"
               }
             }
             Button {
-              text: "Abbrechen"
-              color: muted
-              weight: 1
-              onTap: editing = false
-            }
-          }
-        } else {
-          Row {
-            fill: width
-            gap: 8
-            Button {
-              text: "IP / Benutzer ändern"
+              text: "Fokus (präzise)"
               color: accent
               weight: 1
               onTap: {
-                editHost = host
-                editUser = sshUser
-                editing = true
+                actThresh = 26
+                deactThresh = 20
+                stabHundredths = 14
+                sizeMaxTenths = 15
+                overshootTenths = 3
+                disableOnPalm = true
+                disableOnStylus = true
+                msg = "Fokus-Profil: ruhige, punktgenaue Eingabe"
+              }
+            }
+          }
+          Row {
+            fill: width
+            gap: 6
+            Button {
+              text: "Standard"
+              color: muted
+              weight: 1
+              onTap: {
+                actThresh = 24
+                deactThresh = 20
+                stabHundredths = 4
+                sizeMaxTenths = 20
+                overshootTenths = 5
+                disableOnPalm = true
+                disableOnStylus = true
+                stylusEnabled = true
+                touchEnabled = true
+                msg = "Standard-Profil geladen"
               }
             }
             Button {
-              text: "Aktualisieren"
+              text: "Sensibel"
+              color: yellow
+              weight: 1
+              onTap: {
+                actThresh = 16
+                deactThresh = 12
+                stabHundredths = 3
+                sizeMaxTenths = 22
+                overshootTenths = 6
+                disableOnPalm = true
+                disableOnStylus = true
+                msg = "Sensibel-Profil: reagiert sehr leicht"
+              }
+            }
+          }
+
+          Column {
+            fill: width
+            gap: 2
+            Row {
+              fill: width
+              justify: spaceBetween
+              Text { text: "Fokus-Stabilisierung (Anti-Wackel)"; style: small; color: foreground }
+              Text { text: "${stabStr} cm"; style: small; color: accent }
+            }
+            Slider {
+              value: stabHundredths
+              min: 2
+              max: 30
+              step: 1
+              live: true
+              color: accent
+              onChange: stabHundredths = int(value)
+            }
+          }
+
+          Column {
+            fill: width
+            gap: 2
+            Row {
+              fill: width
+              justify: spaceBetween
+              Text { text: "Fingerspitzen-Filter (max. Größe)"; style: small; color: foreground }
+              Text { text: "${sizeMaxStr} cm"; style: small; color: accent }
+            }
+            Slider {
+              value: sizeMaxTenths
+              min: 10
+              max: 30
+              step: 1
+              live: true
+              color: accent
+              onChange: sizeMaxTenths = int(value)
+            }
+          }
+
+          Column {
+            fill: width
+            gap: 2
+            Row {
+              fill: width
+              justify: spaceBetween
+              Text { text: "Empfindlichkeit (kleiner = sensibler)"; style: small; color: foreground }
+              Text { text: "${int(actThresh)}"; style: small; color: accent }
+            }
+            Slider {
+              value: actThresh
+              min: 8
+              max: 45
+              step: 1
+              live: true
+              color: accent
+              onChange: {
+                actThresh = int(value)
+                if deactThresh > actThresh { deactThresh = actThresh }
+              }
+            }
+          }
+
+          Column {
+            fill: width
+            gap: 2
+            Row {
+              fill: width
+              justify: spaceBetween
+              Text { text: "Loslass-Schwelle (Deaktivierung)"; style: small; color: foreground }
+              Text { text: "${int(deactThresh)}"; style: small; color: accent }
+            }
+            Slider {
+              value: deactThresh
+              min: 6
+              max: 40
+              step: 1
+              live: true
+              color: accent
+              onChange: {
+                deactThresh = int(value)
+                if actThresh < deactThresh { actThresh = deactThresh }
+              }
+            }
+          }
+
+          Column {
+            fill: width
+            gap: 2
+            Row {
+              fill: width
+              justify: spaceBetween
+              Text { text: "Rand-Toleranz (Overshoot)"; style: small; color: foreground }
+              Text { text: "${overshootStr} cm"; style: small; color: accent }
+            }
+            Slider {
+              value: overshootTenths
+              min: 0
+              max: 20
+              step: 1
+              live: true
+              color: accent
+              onChange: overshootTenths = int(value)
+            }
+          }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: disableOnPalm ? "Handballen: AN" : "Handballen: AUS"
+              color: disableOnPalm ? green : muted
+              weight: 1
+              onTap: disableOnPalm = !disableOnPalm
+            }
+            Button {
+              text: disableOnStylus ? "Stift-Sperre: AN" : "Stift-Sperre: AUS"
+              color: disableOnStylus ? green : muted
+              weight: 1
+              onTap: disableOnStylus = !disableOnStylus
+            }
+          }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: touchEnabled ? "Touch: AN" : "Touch: AUS"
+              color: touchEnabled ? green : red
+              weight: 1
+              onTap: touchEnabled = !touchEnabled
+            }
+            Button {
+              text: stylusEnabled ? "Stift: AN" : "Stift: AUS"
+              color: stylusEnabled ? green : red
+              weight: 1
+              onTap: stylusEnabled = !stylusEnabled
+            }
+          }
+
+          Button {
+            fill: width
+            text: "Auf Surface anwenden"
+            color: green
+            onTap: {
+              let tDis = touchEnabled ? "false" : "true"
+              let sDis = stylusEnabled ? "false" : "true"
+              let palm = disableOnPalm ? "true" : "false"
+              let stLock = disableOnStylus ? "true" : "false"
+              let act = int(actThresh)
+              let deact = int(deactThresh)
+              let ov = fixed(overshootTenths / 10, 1)
+              let stab = fixed(stabHundredths / 100, 2)
+              let szMax = fixed(sizeMaxTenths / 10, 1)
+              msg = "Übertrage Touch-Fokus-Einstellungen auf das Surface..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"printf '[Config]\\n\\n[Touchscreen]\\nDisable = ${tDis}\\nDisableOnPalm = ${palm}\\nDisableOnStylus = ${stLock}\\nOvershoot = ${ov}\\n\\n[Contacts]\\nActivationThreshold = ${act}\\nDeactivationThreshold = ${deact}\\nPositionThresholdMin = ${stab}\\nSizeMin = 0.2\\nSizeMax = ${szMax}\\n\\n[Stylus]\\nDisable = ${sDis}\\n' | sudo tee /etc/iptsd.conf >/dev/null && for u in \\$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \\$1}'); do sudo systemctl restart \\$u; done && echo 'Touch-Fokus aktiv!'\"; echo ''; read -p 'Enter zum Schliessen...'", "Touch anwenden")
+            }
+          }
+        }
+      }
+
+      // Prozessor & Kuehlung
+      Box {
+        fill: width
+        background: alpha(surface, 0.75)
+        border: 1
+        borderColor: border
+        radius: 14
+        padding: 14
+
+        Column {
+          gap: 10
+          Text { text: "PROZESSOR & ÜBERHITZUNGSSCHUTZ"; style: label; color: accent; bold: true }
+
+          Row {
+            fill: width
+            gap: 6
+            Button {
+              text: "Kühl (Turbo aus)"
               color: green
-              onTap: refresh()
+              weight: 1
+              onTap: {
+                msg = "Aktiviere Kühl-Modus (Sparprofil + Intel Turbo aus)..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set power-saver && echo 1 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Kühl-Modus aktiv! Profil:' && powerprofilesctl get && echo 'CPU-Temp (mC):' && cat /sys/class/thermal/thermal_zone5/temp\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Kühl-Modus")
+              }
+            }
+            Button {
+              text: "Ausgewogen"
+              color: accent
+              weight: 1
+              onTap: {
+                msg = "Setze Surface auf Ausgewogen..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set balanced && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Ausgewogen (Turbo an)'\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Balanced")
+              }
+            }
+          }
+
+          Row {
+            fill: width
+            gap: 6
+            Button {
+              text: "Leistung"
+              color: red
+              weight: 1
+              onTap: {
+                msg = "Setze Surface auf volle Leistung..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set performance && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Leistung (Turbo an)'\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Leistung")
+              }
+            }
+            Button {
+              text: "Temp prüfen"
+              color: muted
+              weight: 1
+              onTap: {
+                msg = "Lese CPU-Temperatur und Takt vom Surface..."
+                terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo 'Profil:' \\$(powerprofilesctl get); echo 'thermald:' \\$(systemctl is-active thermald); echo 'Turbo aus (1=aus, 0=an):' \\$(cat /sys/devices/system/cpu/intel_pstate/no_turbo); for z in /sys/class/thermal/thermal_zone*; do t=\\$(cat \\$z/type 2>/dev/null); v=\\$(cat \\$z/temp 2>/dev/null); echo \\\"\\$t: \\$((v/1000)) C\\\"; done\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Temp")
+              }
+            }
+          }
+        }
+      }
+
+      // WLAN, Bluetooth & Standby Fixes
+      Box {
+        fill: width
+        background: alpha(surface, 0.75)
+        border: 1
+        borderColor: border
+        radius: 14
+        padding: 14
+
+        Column {
+          gap: 10
+          Text { text: "WLAN, BLUETOOTH & STANDBY"; style: label; color: accent; bold: true }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: "Marvell & Wake-Fix"
+              color: green
+              weight: 1
+              onTap: {
+                msg = "Installiere Marvell WLAN/BT-Fix & Standby-Wake-Hook..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"printf 'options mwifiex disable_auto_ds=1\\noptions btusb enable_autosuspend=n\\n' | sudo tee /etc/modprobe.d/surface-marvell.conf >/dev/null && printf '[device]\\nwifi.scan-rand-mac-address=no\\n' | sudo tee /etc/NetworkManager/conf.d/90-surface-marvell.conf >/dev/null && printf '#!/bin/sh\\nif [ \\\"\\$1\\\" = \\\"post\\\" ]; then\\n  iw dev wlp1s0 set power_save off 2>/dev/null || true\\n  modprobe -r btusb 2>/dev/null || true\\n  modprobe btusb 2>/dev/null || true\\n  systemctl restart bluetooth 2>/dev/null || true\\n  for u in \\$(systemctl list-units --type=service --all --no-legend \\x27iptsd*\\x27 | awk \\x27{print \\$1}\\x27); do systemctl restart \\$u 2>/dev/null || true; done\\nfi\\n' | sudo tee /usr/lib/systemd/system-sleep/surface-resume.sh >/dev/null && sudo chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh && sudo iw dev wlp1s0 set power_save off 2>/dev/null || true; echo 'Marvell WLAN, Bluetooth-Autosuspend & Standby-Fix installiert!'\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Marvell-Fix")
+              }
+            }
+            Button {
+              text: "Bluetooth Reset"
+              color: accent
+              weight: 1
+              onTap: {
+                msg = "Starte Bluetooth-Treiber und Dienst neu..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo modprobe -r btusb 2>/dev/null || true; sudo modprobe btusb && sudo systemctl restart bluetooth && bluetoothctl power on && bluetoothctl show | head -n 8\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Bluetooth")
+              }
+            }
+          }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: "WLAN PowerSave aus"
+              color: yellow
+              weight: 1
+              onTap: {
+                msg = "Schalte WLAN-Stromsparmodus auf dem Surface aus..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo iw dev wlp1s0 set power_save off && iw dev wlp1s0 get power_save && nmcli device status\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface WLAN")
+              }
+            }
+            Button {
+              text: "Ruhezustand"
+              color: muted
+              weight: 1
+              onTap: {
+                msg = "Versetze Surface in den Ruhezustand (Hibernate)..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo systemctl hibernate'", "Surface Hibernate")
+              }
+            }
+          }
+        }
+      }
+
+      // SSH Actions
+      Box {
+        fill: width
+        background: alpha(surface, 0.75)
+        border: 1
+        borderColor: border
+        radius: 14
+        padding: 14
+
+        Column {
+          gap: 10
+          Text { text: "SURFACE FERNSTEUERUNG (SSH)"; style: label; color: accent; bold: true }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: "Touch reparieren"
+              color: green
+              weight: 1
+              onTap: {
+                msg = "Starte Touchscreen-Reparatur auf dem Surface..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'bash ~/Downloads/fix-surface-touch.sh --auto'; echo ''; read -p 'Enter zum Schliessen...'", "Surface Reparatur")
+              }
+            }
+            Button {
+              text: "iptsd Neustart"
+              color: yellow
+              weight: 1
+              onTap: {
+                msg = "Starte iptsd auf dem Surface neu..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"for u in \\$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \\$1}'); do sudo systemctl restart \\$u && systemctl --no-pager --lines=4 status \\$u; done\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface iptsd")
+              }
+            }
+          }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: "Surface Shell"
+              color: muted
+              weight: 1
+              onTap: {
+                msg = "Öffne SSH-Shell auf ${sshUser}@${host}..."
+                terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)}", "Surface SSH")
+              }
+            }
+            Button {
+              text: "Neustart"
+              color: red
+              onTap: {
+                msg = "Starte Surface neu..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo reboot'", "Surface Reboot")
+              }
+            }
+          }
+        }
+      }
+
+      // Connection settings
+      Box {
+        fill: width
+        background: alpha(surface, 0.75)
+        border: 1
+        borderColor: border
+        radius: 14
+        padding: 14
+
+        Column {
+          gap: 8
+          Text { text: "VERBINDUNG (${sshUser}@${host})"; style: label; color: accent; bold: true }
+          if editing {
+            Input {
+              fill: width
+              text: editHost
+              placeholder: "Surface IP (z. B. 192.168.1.100)"
+              onChange: editHost = value
+            }
+            Input {
+              fill: width
+              text: editUser
+              placeholder: "Linux-Benutzername auf dem Surface"
+              onChange: editUser = value
+            }
+            Row {
+              fill: width
+              gap: 8
+              Button {
+                text: "Speichern"
+                color: green
+                weight: 1
+                onTap: {
+                  if trim(editHost) != "" { host = trim(editHost) }
+                  if trim(editUser) != "" { sshUser = trim(editUser) }
+                  editing = false
+                  msg = "Gespeichert: ${sshUser}@${host}"
+                  refresh()
+                }
+              }
+              Button {
+                text: "Abbrechen"
+                color: muted
+                weight: 1
+                onTap: editing = false
+              }
+            }
+          } else {
+            Row {
+              fill: width
+              gap: 8
+              Button {
+                text: "IP / Benutzer ändern"
+                color: accent
+                weight: 1
+                onTap: {
+                  editHost = host
+                  editUser = sshUser
+                  editing = true
+                }
+              }
+              Button {
+                text: "Aktualisieren"
+                color: green
+                onTap: refresh()
+              }
             }
           }
         }
