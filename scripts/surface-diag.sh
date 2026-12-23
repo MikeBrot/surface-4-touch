@@ -6,9 +6,11 @@ set -euo pipefail
 USER_NAME="${1:-oparchy}"
 HOST_IP="${2:-192.168.178.99}"
 KEY="/root/.ssh/surface_ed25519"
-CTL="/tmp/surface-ctl-${USER_NAME}@${HOST_IP}"
+SSH_PORT=22
+[[ "$HOST_IP" == "127.0.0.1" ]] && SSH_PORT=2222
+CTL="/tmp/surface-ctl-${USER_NAME}@${HOST_IP}-${SSH_PORT}"
 
-ssh -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=2 \
+ssh -i "$KEY" -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=2 \
     -o ControlMaster=auto -o "ControlPath=${CTL}" -o ControlPersist=300 \
     "${USER_NAME}@${HOST_IP}" 'python3 -' <<'PY' 2>/dev/null || echo '{"ok":false}'
 import json, os, subprocess
@@ -59,6 +61,7 @@ auto_gov_ok = auto_active and ("AUTO_GOV=true" in auto_conf)
 boot_def = "linux-surface" in rd("/etc/default/limine", "")
 bt_audio_ok = os.path.exists(os.path.expanduser("~/.config/pipewire/pipewire.conf.d/51-surface-smooth-audio.conf"))
 bt_prio_ok = run(["systemctl", "--user", "is-active", "surface-audio-priority.timer"]) == "active"
+adb_bridge_ok = run(["systemctl", "--user", "is-active", "surface-adb-bridge.timer"]) == "active"
 
 print(json.dumps({
     "ok": True,
@@ -75,6 +78,7 @@ print(json.dumps({
     "autoCoolInstalled": auto_cool_ok,
     "autoGovInstalled": auto_gov_ok,
     "btAudioFix": bt_audio_ok and bt_prio_ok,
+    "adbBridge": adb_bridge_ok,
     "batPct": cap,
     "batStatus": bst,
     "acOnline": ac,

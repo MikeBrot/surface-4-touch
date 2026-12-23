@@ -9,7 +9,8 @@ user = sys.argv[1] if len(sys.argv) > 1 else "oparchy"
 host = sys.argv[2] if len(sys.argv) > 2 else "192.168.178.99"
 rdir = sys.argv[3] if len(sys.argv) > 3 else "/home/oparchy"
 
-ctl = f"/tmp/surface-ctl-{user}@{host}"
+ssh_port = "2222" if host == "127.0.0.1" else "22"
+ctl = f"/tmp/surface-ctl-{user}@{host}-{ssh_port}"
 remote_py = """
 import json, os, shutil, sys
 d = os.path.abspath(os.path.expanduser(sys.argv[1]))
@@ -52,7 +53,7 @@ except Exception as ex:
 """
 
 cmd = [
-    "ssh", "-i", "/root/.ssh/surface_ed25519",
+    "ssh", "-p", ssh_port, "-i", "/root/.ssh/surface_ed25519",
     "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
     "-o", "ConnectTimeout=3", "-o", "ControlMaster=auto",
     "-o", f"ControlPath={ctl}", "-o", "ControlPersist=300",

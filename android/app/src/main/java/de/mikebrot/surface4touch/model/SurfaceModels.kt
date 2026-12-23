@@ -11,7 +11,8 @@ data class ConnectionConfig(
     val keyPassphrase: String = "",
     val sudoPassword: String = "",
     val useKeyAuth: Boolean = false,
-    val connMode: String = "WLAN"
+    val connMode: String = "WLAN",
+    val autoCableConnect: Boolean = true
 ) {
     val effectiveSudoPassword: String
         get() = sudoPassword.ifBlank { password }
@@ -44,6 +45,7 @@ data class DiagData(
     val autoCoolInstalled: Boolean = false,
     val autoGovInstalled: Boolean = false,
     val btAudioFix: Boolean = false,
+    val adbBridge: Boolean = false,
     val batPct: Int = 0,
     val batStatus: String = "Unknown",
     val acOnline: Boolean = false,

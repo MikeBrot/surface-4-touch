@@ -71,6 +71,13 @@ fun StatusTab(
     onRebootSurface: () -> Unit,
     onSwitchWifi: () -> Unit,
     onScanUsbTether: () -> Unit,
+    onSwitchAdbCable: () -> Unit,
+    onToggleAutoCable: () -> Unit,
+    onAdbPair: (String, String) -> Unit,
+    onAdbConnect: (String) -> Unit,
+    onInstallAdbBridge: () -> Unit,
+    onOpenTetherSettings: () -> Unit,
+    onOpenDevSettings: () -> Unit,
     onSaveConfig: (ConnectionConfig) -> Unit,
     onImportSshKey: () -> Unit,
     onRefresh: () -> Unit
@@ -107,6 +114,10 @@ fun StatusTab(
     }
 
     var editingConn by remember { mutableStateOf(false) }
+    var showAdbPanel by remember { mutableStateOf(false) }
+    var adbPairAddr by remember { mutableStateOf("") }
+    var adbPairCode by remember { mutableStateOf("") }
+    var adbConnAddr by remember { mutableStateOf("") }
     var editHost by remember(config) { mutableStateOf(config.host) }
     var editPort by remember(config) { mutableStateOf(config.sshPort.toString()) }
     var editUser by remember(config) { mutableStateOf(config.user) }
@@ -398,11 +409,105 @@ fun StatusTab(
 
         // Verbindung & SSH Login
         SurfaceCard {
-            Text("VERBINDUNG: ${config.connMode} (${config.user}@${config.host})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "VERBINDUNG: ${config.connMode} (${config.user}@${config.host}:${config.sshPort})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SurfaceColors.Accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = if (diagOk && diag.adbBridge) "✓ ADB-Bridge" else "○ ADB-Bridge",
+                    fontSize = 11.sp,
+                    color = if (diagOk && diag.adbBridge) SurfaceColors.Green else SurfaceColors.Muted
+                )
+            }
             Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ActionBtn(
+                    text = if (config.connMode == "WLAN") "● WLAN Suchen" else "WLAN Suchen",
+                    color = if (config.connMode == "WLAN") SurfaceColors.Green else SurfaceColors.Accent,
+                    modifier = Modifier.weight(1f),
+                    onClick = onSwitchWifi
+                )
+                ActionBtn(
+                    text = if (config.connMode == "USB") "● USB-Tether" else "USB-Tether",
+                    color = if (config.connMode == "USB") SurfaceColors.Green else SurfaceColors.Accent,
+                    modifier = Modifier.weight(1f),
+                    onClick = onScanUsbTether
+                )
+                ActionBtn(
+                    text = if (config.connMode == "ADB") "● ADB-Kabel" else "ADB-Kabel",
+                    color = if (config.connMode == "ADB") SurfaceColors.Green else SurfaceColors.Yellow,
+                    modifier = Modifier.weight(1f),
+                    onClick = onSwitchAdbCable
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ActionBtn(if (config.connMode == "WLAN") "● WLAN" else "WLAN", if (config.connMode == "WLAN") SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f), onClick = onSwitchWifi)
-                ActionBtn(if (config.connMode == "USB") "● USB-Tethering" else "USB-Tethering", if (config.connMode == "USB") SurfaceColors.Green else SurfaceColors.Accent, Modifier.weight(1f), onClick = onScanUsbTether)
+                ActionBtn(
+                    text = if (config.autoCableConnect) "Auto bei Kabel: AN" else "Auto bei Kabel: AUS",
+                    color = if (config.autoCableConnect) SurfaceColors.Green else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = onToggleAutoCable
+                )
+                ActionBtn(
+                    text = if (showAdbPanel) "ADB Pair / Kabel ▲" else "ADB Pair / Kabel ▼",
+                    color = if (showAdbPanel) SurfaceColors.Yellow else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showAdbPanel = !showAdbPanel }
+                )
+            }
+            if (showAdbPanel) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionBtn("USB-Tethering Menü", SurfaceColors.Accent, Modifier.weight(1f), onClick = onOpenTetherSettings)
+                    ActionBtn("Entwickleroptionen", SurfaceColors.Accent, Modifier.weight(1f), onClick = onOpenDevSettings)
+                }
+                Spacer(Modifier.height(6.dp))
+                ActionBtn(
+                    text = if (diagOk && diag.adbBridge) "✓ ADB-Kabel-Bridge aktiv (neu einrichten)" else "○ ADB-Kabel-Bridge auf Surface einrichten",
+                    color = if (diagOk && diag.adbBridge) SurfaceColors.Green else SurfaceColors.Yellow,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onInstallAdbBridge
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = adbPairAddr,
+                    onValueChange = { adbPairAddr = it },
+                    label = { Text("ADB Pair IP:Port (z. B. 192.168.178.42:37123)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = adbPairCode,
+                        onValueChange = { adbPairCode = it },
+                        label = { Text("6-stelliger Code") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ActionBtn("ADB Pair", SurfaceColors.Yellow) {
+                        onAdbPair(adbPairAddr, adbPairCode)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = adbConnAddr,
+                        onValueChange = { adbConnAddr = it },
+                        label = { Text("ADB Connect IP:Port") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ActionBtn("Connect", SurfaceColors.Green) {
+                        onAdbConnect(adbConnAddr)
+                    }
+                }
             }
             Spacer(Modifier.height(8.dp))
             if (editingConn) {

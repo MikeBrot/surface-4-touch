@@ -1,0 +1,6 @@
+[Unit]
+Description=Surface ADB USB/Wireless reverse tunnel (SSH 2222->22, Monitor 8799->8799)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/surface-adb-bridge

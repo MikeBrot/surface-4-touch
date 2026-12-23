@@ -33,7 +33,9 @@ case "$AGENT" in
     ;;
 esac
 
-ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new "${USER_NAME}@${HOST_IP}" \
+SSH_PORT=22
+[[ "$HOST_IP" == "127.0.0.1" ]] && SSH_PORT=2222
+ssh -t -p "$SSH_PORT" -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new "${USER_NAME}@${HOST_IP}" \
   "export PATH=\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH; ${CMD}"
 echo ""
 read -rp "Enter zum Schliessen..."

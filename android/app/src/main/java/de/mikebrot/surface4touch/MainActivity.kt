@@ -2,14 +2,18 @@ package de.mikebrot.surface4touch
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -199,6 +203,65 @@ private fun SurfaceTouchApp() {
             padSending = false
             if (padEnabled && (activeTab == "pad" || activeTab == "game") && (abs(padAccX) >= 2f || abs(padAccY) >= 2f)) {
                 pumpPadMoves()
+            }
+        }
+    }
+
+    // Auto-detect USB cable / ADB / USB-Tethering when plugged in
+    DisposableEffect(config.autoCableConnect) {
+        if (!config.autoCableConnect) {
+            onDispose { }
+        } else {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val act = intent?.action ?: return
+                    val connected = when (act) {
+                        Intent.ACTION_POWER_CONNECTED -> true
+                        "android.hardware.usb.action.USB_STATE" -> intent.getBooleanExtra("connected", false)
+                        else -> false
+                    }
+                    if (!connected) return
+                    scope.launch {
+                        statusMsg = "USB-Kabel erkannt — prüfe ADB-Tunnel & USB-Tethering..."
+                        delay(2000)
+                        if (ssh.probeAdbTunnel(config.monitorPort)) {
+                            val updated = config.copy(host = "127.0.0.1", sshPort = 2222, connMode = "ADB")
+                            config = updated
+                            saveConfig(prefs, updated)
+                            ssh.disconnect()
+                            statusMsg = "Automatisch über ADB-Kabel verbunden (127.0.0.1:2222)"
+                            refreshAll()
+                        } else {
+                            val usbIp = ssh.findUsbTetherHost(config.monitorPort)
+                            if (usbIp != null) {
+                                val updated = config.copy(host = usbIp, sshPort = 22, connMode = "USB")
+                                config = updated
+                                saveConfig(prefs, updated)
+                                ssh.disconnect()
+                                statusMsg = "Automatisch über USB-Tethering verbunden ($usbIp)"
+                                refreshAll()
+                            } else {
+                                statusMsg = "USB-Kabel angeschlossen — für Direktverbindung USB-Debugging oder USB-Tethering aktivieren"
+                            }
+                        }
+                    }
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction("android.hardware.usb.action.USB_STATE")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                context.registerReceiver(receiver, filter)
+            }
+            onDispose {
+                try {
+                    context.unregisterReceiver(receiver)
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -470,19 +533,32 @@ private fun SurfaceTouchApp() {
                         runAdminAction("Neustart", "systemctl reboot -i", useSudo = true)
                     },
                     onSwitchWifi = {
-                        val updated = config.copy(host = config.wifiHost, connMode = "WLAN")
-                        config = updated
-                        saveConfig(prefs, updated)
-                        ssh.disconnect()
-                        statusMsg = "Gewechselt auf WLAN (${updated.host})"
-                        refreshAll()
+                        scope.launch {
+                            statusMsg = "Suche Surface im WLAN..."
+                            val found = ssh.findWifiSurfaceHost(config.wifiHost, config.monitorPort)
+                            if (found != null) {
+                                val updated = config.copy(host = found, wifiHost = found, sshPort = 22, connMode = "WLAN")
+                                config = updated
+                                saveConfig(prefs, updated)
+                                ssh.disconnect()
+                                statusMsg = "Surface im WLAN gefunden: $found"
+                                refreshAll()
+                            } else {
+                                val updated = config.copy(host = config.wifiHost, sshPort = 22, connMode = "WLAN")
+                                config = updated
+                                saveConfig(prefs, updated)
+                                ssh.disconnect()
+                                statusMsg = "Surface im WLAN nicht gefunden (nutze ${updated.host})"
+                                refreshAll()
+                            }
+                        }
                     },
                     onScanUsbTether = {
                         scope.launch {
                             statusMsg = "Suche Surface über USB-Tethering..."
                             val found = ssh.findUsbTetherHost(config.monitorPort)
                             if (found != null) {
-                                val updated = config.copy(host = found, connMode = "USB")
+                                val updated = config.copy(host = found, sshPort = 22, connMode = "USB")
                                 config = updated
                                 saveConfig(prefs, updated)
                                 ssh.disconnect()
@@ -490,6 +566,112 @@ private fun SurfaceTouchApp() {
                                 refreshAll()
                             } else {
                                 statusMsg = "Surface über USB-Tethering nicht gefunden — erst am Handy einschalten"
+                            }
+                        }
+                    },
+                    onSwitchAdbCable = {
+                        scope.launch {
+                            statusMsg = "Prüfe ADB-Kabel-Tunnel (127.0.0.1)..."
+                            if (ssh.probeAdbTunnel(config.monitorPort)) {
+                                val updated = config.copy(host = "127.0.0.1", sshPort = 2222, connMode = "ADB")
+                                config = updated
+                                saveConfig(prefs, updated)
+                                ssh.disconnect()
+                                statusMsg = "ADB-Kabel verbunden (127.0.0.1:2222)"
+                                refreshAll()
+                            } else {
+                                statusMsg = "Kein ADB-Tunnel aktiv — Kabel mit USB-Debugging anstecken oder ADB Pair/Connect nutzen"
+                            }
+                        }
+                    },
+                    onToggleAutoCable = {
+                        val updated = config.copy(autoCableConnect = !config.autoCableConnect)
+                        config = updated
+                        saveConfig(prefs, updated)
+                        statusMsg = if (updated.autoCableConnect) "Auto-Verbindung bei USB-Kabel aktiviert" else "Auto-Verbindung bei USB-Kabel deaktiviert"
+                    },
+                    onAdbPair = { addr, code ->
+                        scope.launch {
+                            if (addr.isBlank() || code.isBlank()) {
+                                statusMsg = "Bitte Pairing IP:Port und 6-stelligen Code eingeben"
+                                return@launch
+                            }
+                            statusMsg = "Führe ADB Pair auf dem Surface aus..."
+                            val res = ssh.runAdbPair(config, addr, code)
+                            val out = (res.stdout + " " + res.stderr).trim().lines().lastOrNull().orEmpty()
+                            statusMsg = "ADB Pair: ${out.ifBlank { "Exit ${res.exitCode}" }}"
+                        }
+                    },
+                    onAdbConnect = { addr ->
+                        scope.launch {
+                            if (addr.isBlank()) {
+                                statusMsg = "Bitte ADB Connect IP:Port eingeben"
+                                return@launch
+                            }
+                            statusMsg = "Verbinde ADB auf dem Surface..."
+                            val res = ssh.runAdbConnect(config, addr)
+                            val out = (res.stdout + " " + res.stderr).trim().lines().lastOrNull().orEmpty()
+                            statusMsg = "ADB Connect: ${out.ifBlank { "Exit ${res.exitCode}" }}"
+                        }
+                    },
+                    onInstallAdbBridge = {
+                        val script = """
+                            mkdir -p ~/.local/bin ~/.config/systemd/user
+                            cat > ~/.local/bin/surface-adb-bridge <<'EOF'
+                            #!/usr/bin/env bash
+                            set -u
+                            command -v adb >/dev/null 2>&1 || exit 0
+                            for d in $(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1}'); do
+                              adb -s "${'$'}d" reverse tcp:2222 tcp:22 >/dev/null 2>&1 || true
+                              adb -s "${'$'}d" reverse tcp:8799 tcp:8799 >/dev/null 2>&1 || true
+                            done
+                            EOF
+                            chmod +x ~/.local/bin/surface-adb-bridge
+                            cat > ~/.config/systemd/user/surface-adb-bridge.service <<'EOF'
+                            [Unit]
+                            Description=Surface ADB reverse tunnel
+                            [Service]
+                            Type=oneshot
+                            ExecStart=%h/.local/bin/surface-adb-bridge
+                            EOF
+                            cat > ~/.config/systemd/user/surface-adb-bridge.timer <<'EOF'
+                            [Unit]
+                            Description=Keep Surface ADB reverse tunnel active
+                            [Timer]
+                            OnBootSec=10s
+                            OnUnitActiveSec=5s
+                            [Install]
+                            WantedBy=timers.target
+                            EOF
+                            systemctl --user daemon-reload
+                            systemctl --user enable --now surface-adb-bridge.timer
+                            ~/.local/bin/surface-adb-bridge
+                        """.trimIndent()
+                        runAdminAction("ADB-Kabel-Bridge einrichten", script, useSudo = false)
+                    },
+                    onOpenTetherSettings = {
+                        try {
+                            val i = Intent().apply {
+                                setClassName("com.android.settings", "com.android.settings.TetherSettings")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(i)
+                        } catch (_: Throwable) {
+                            try {
+                                context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (_: Throwable) {
+                                statusMsg = "Tethering-Einstellungen konnten nicht direkt geöffnet werden"
+                            }
+                        }
+                    },
+                    onOpenDevSettings = {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Throwable) {
+                            try {
+                                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (_: Throwable) {
+                                statusMsg = "Entwickleroptionen konnten nicht geöffnet werden"
                             }
                         }
                     },
@@ -787,7 +969,8 @@ private fun loadConfig(prefs: android.content.SharedPreferences): ConnectionConf
         privateKeyPem = prefs.getString("privateKeyPem", "") ?: "",
         sudoPassword = prefs.getString("sudoPassword", "") ?: "",
         useKeyAuth = prefs.getBoolean("useKeyAuth", false),
-        connMode = prefs.getString("connMode", "WLAN") ?: "WLAN"
+        connMode = prefs.getString("connMode", "WLAN") ?: "WLAN",
+        autoCableConnect = prefs.getBoolean("autoCableConnect", true)
     )
 }
 
@@ -803,6 +986,7 @@ private fun saveConfig(prefs: android.content.SharedPreferences, c: ConnectionCo
         .putString("sudoPassword", c.sudoPassword)
         .putBoolean("useKeyAuth", c.useKeyAuth)
         .putString("connMode", c.connMode)
+        .putBoolean("autoCableConnect", c.autoCableConnect)
         .apply()
 }
 

@@ -12,6 +12,11 @@ import de.mikebrot.surface4touch.model.OmarchyMenuResult
 import de.mikebrot.surface4touch.model.RemoteFileEntry
 import de.mikebrot.surface4touch.model.RemoteFilesResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.json.JSONArray
@@ -290,6 +295,7 @@ auto_gov_ok = auto_active and ("AUTO_GOV=true" in auto_conf)
 boot_def = "linux-surface" in rd("/etc/default/limine", "")
 bt_audio_ok = os.path.exists(os.path.expanduser("~/.config/pipewire/pipewire.conf.d/51-surface-smooth-audio.conf"))
 bt_prio_ok = run(["systemctl", "--user", "is-active", "surface-audio-priority.timer"]) == "active"
+adb_bridge_ok = run(["systemctl", "--user", "is-active", "surface-adb-bridge.timer"]) == "active"
 print(json.dumps({
     "ok": True,
     "tempC": temp_c,
@@ -305,6 +311,7 @@ print(json.dumps({
     "autoCoolInstalled": auto_cool_ok,
     "autoGovInstalled": auto_gov_ok,
     "btAudioFix": bt_audio_ok and bt_prio_ok,
+    "adbBridge": adb_bridge_ok,
     "batPct": cap,
     "batStatus": bst,
     "acOnline": ac,
@@ -337,6 +344,7 @@ print(json.dumps({
                 autoCoolInstalled = j.optBoolean("autoCoolInstalled", false),
                 autoGovInstalled = j.optBoolean("autoGovInstalled", false),
                 btAudioFix = j.optBoolean("btAudioFix", false),
+                adbBridge = j.optBoolean("adbBridge", false),
                 batPct = j.optInt("batPct", 0),
                 batStatus = j.optString("batStatus", "Unknown"),
                 acOnline = j.optBoolean("acOnline", false),
@@ -555,9 +563,97 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
             }
         }
 
+    private fun probeMonitorEndpoint(ip: String, monitorPort: Int, timeoutMs: Int): Boolean {
+        return try {
+            val conn = (URL("http://$ip:$monitorPort/status").openConnection() as HttpURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                requestMethod = "GET"
+            }
+            val ok = if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                JSONObject(body).optBoolean("online", false)
+            } else {
+                false
+            }
+            conn.disconnect()
+            ok
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun probeAdbTunnel(monitorPort: Int = 8799): Boolean = withContext(Dispatchers.IO) {
+        probeMonitorEndpoint("127.0.0.1", monitorPort, 1000)
+    }
+
+    suspend fun runAdbPair(cfg: ConnectionConfig, addr: String, code: String): ExecResult {
+        val cmd = "adb pair ${shQuote(addr.trim())} ${shQuote(code.trim())} 2>&1; ~/.local/bin/surface-adb-bridge 2>/dev/null || true"
+        return exec(cfg, cmd, timeoutMs = 15000)
+    }
+
+    suspend fun runAdbConnect(cfg: ConnectionConfig, addr: String): ExecResult {
+        val cmd = "adb connect ${shQuote(addr.trim())} 2>&1; ~/.local/bin/surface-adb-bridge 2>/dev/null || true"
+        return exec(cfg, cmd, timeoutMs = 12000)
+    }
+
+    suspend fun findWifiSurfaceHost(preferredHost: String, monitorPort: Int = 8799): String? = withContext(Dispatchers.IO) {
+        if (preferredHost.isNotBlank() && preferredHost != "127.0.0.1") {
+            if (probeMonitorEndpoint(preferredHost, monitorPort, 800)) {
+                return@withContext preferredHost
+            }
+        }
+        val prefixes = mutableListOf<String>()
+        var myIp = ""
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces()
+            while (ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                val name = iface.name.lowercase()
+                if (name == "lo" || name.startsWith("rndis") || name.startsWith("usb") || name.startsWith("ncm") || name.startsWith("rmnet") || name.startsWith("tun")) {
+                    continue
+                }
+                val isWifi = name.startsWith("wlan") || name.startsWith("wifi") || name.startsWith("swlan")
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val a = addrs.nextElement()
+                    if (a is Inet4Address && !a.isLoopbackAddress && a.isSiteLocalAddress) {
+                        val ip = a.hostAddress ?: continue
+                        val prefix = ip.substringBeforeLast('.')
+                        if (isWifi) {
+                            prefixes.add(0, prefix)
+                            myIp = ip
+                        } else {
+                            prefixes.add(prefix)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        val sem = Semaphore(48)
+        for (prefix in prefixes.distinct()) {
+            val found = coroutineScope {
+                (1..254).map { last ->
+                    val cand = "$prefix.$last"
+                    async(Dispatchers.IO) {
+                        if (cand == myIp) null
+                        else sem.withPermit {
+                            if (probeMonitorEndpoint(cand, monitorPort, 380)) cand else null
+                        }
+                    }
+                }.awaitAll().firstOrNull { it != null }
+            }
+            if (found != null) return@withContext found
+        }
+        null
+    }
+
     suspend fun findUsbTetherHost(monitorPort: Int = 8799): String? = withContext(Dispatchers.IO) {
         try {
             val prefixes = mutableListOf<String>()
+            var myIp = ""
             val ifaces = NetworkInterface.getNetworkInterfaces()
             while (ifaces.hasMoreElements()) {
                 val iface = ifaces.nextElement()
@@ -568,29 +664,26 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
                         val a = addrs.nextElement()
                         if (a is Inet4Address && !a.isLoopbackAddress) {
                             val ip = a.hostAddress ?: continue
-                            val prefix = ip.substringBeforeLast('.')
-                            prefixes.add(prefix)
+                            myIp = ip
+                            prefixes.add(ip.substringBeforeLast('.'))
                         }
                     }
                 }
             }
+            val sem = Semaphore(48)
             for (prefix in prefixes.distinct()) {
-                // Fast probe common DHCP addresses first, then scan
-                for (last in 2..254) {
-                    val cand = "$prefix.$last"
-                    try {
-                        val conn = (URL("http://$cand:$monitorPort/status").openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 120
-                            readTimeout = 120
+                val found = coroutineScope {
+                    (2..254).map { last ->
+                        val cand = "$prefix.$last"
+                        async(Dispatchers.IO) {
+                            if (cand == myIp) null
+                            else sem.withPermit {
+                                if (probeMonitorEndpoint(cand, monitorPort, 320)) cand else null
+                            }
                         }
-                        if (conn.responseCode in 200..299) {
-                            conn.disconnect()
-                            return@withContext cand
-                        }
-                        conn.disconnect()
-                    } catch (_: Exception) {
-                    }
+                    }.awaitAll().firstOrNull { it != null }
                 }
+                if (found != null) return@withContext found
             }
             null
         } catch (_: Exception) {

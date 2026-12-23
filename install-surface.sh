@@ -17,11 +17,14 @@ install_user_tools() {
   install -m 755 "$REPO_DIR/scripts/surface-boot-default.sh" "$HOME/.local/bin/surface-boot-default"
   install -m 755 "$REPO_DIR/scripts/surface-bt-audio-fix.sh" "$HOME/.local/bin/surface-bt-audio-fix"
   install -m 755 "$REPO_DIR/scripts/surface-audio-priority.sh" "$HOME/.local/bin/surface-audio-priority"
+  install -m 755 "$REPO_DIR/scripts/surface-adb-bridge.sh" "$HOME/.local/bin/surface-adb-bridge"
 
   install -m 644 "$REPO_DIR/desktop/surface-touch-widget.desktop" "$HOME/.local/share/applications/surface-touch-widget.desktop"
   install -m 644 "$REPO_DIR/desktop/systemd/surface-audio-priority.service" "$HOME/.config/systemd/user/surface-audio-priority.service"
   install -m 644 "$REPO_DIR/desktop/systemd/surface-audio-priority.timer" "$HOME/.config/systemd/user/surface-audio-priority.timer"
   install -m 644 "$REPO_DIR/desktop/systemd/surface-input-daemon.service" "$HOME/.config/systemd/user/surface-input-daemon.service"
+  install -m 644 "$REPO_DIR/desktop/systemd/surface-adb-bridge.service" "$HOME/.config/systemd/user/surface-adb-bridge.service"
+  install -m 644 "$REPO_DIR/desktop/systemd/surface-adb-bridge.timer" "$HOME/.config/systemd/user/surface-adb-bridge.timer"
 
   # Omarchy Bar Tray-Plugin installieren, falls Omarchy-Plugin-Ordner existiert
   if [[ -d "$HOME/.config/omarchy/plugins" ]] || [[ -d "$HOME/.config/omarchy" ]]; then
@@ -31,6 +34,7 @@ install_user_tools() {
 
   systemctl --user daemon-reload 2>/dev/null || true
   systemctl --user enable --now surface-input-daemon.service 2>/dev/null || true
+  systemctl --user enable --now surface-adb-bridge.timer 2>/dev/null || true
   echo "OK: Benutzer-Tools und Desktop-Widget installiert."
 }
 

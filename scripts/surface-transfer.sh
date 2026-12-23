@@ -10,8 +10,10 @@ USER_NAME="${2:-oparchy}"
 HOST_IP="${3:-192.168.178.99}"
 TARGET="${4:-/home/oparchy}"
 KEY="/root/.ssh/surface_ed25519"
-CTL="/tmp/surface-ctl-${USER_NAME}@${HOST_IP}"
-SSH_OPTS=(-i "$KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ControlMaster=auto -o "ControlPath=${CTL}" -o ControlPersist=300)
+SSH_PORT=22
+[[ "$HOST_IP" == "127.0.0.1" ]] && SSH_PORT=2222
+CTL="/tmp/surface-ctl-${USER_NAME}@${HOST_IP}-${SSH_PORT}"
+SSH_OPTS=(-i "$KEY" -P "$SSH_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ControlMaster=auto -o "ControlPath=${CTL}" -o ControlPersist=300)
 
 if [[ "$MODE" == "get" ]]; then
   DEST="/sdcard/Download/Surface"

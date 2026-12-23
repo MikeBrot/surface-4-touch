@@ -71,10 +71,11 @@ else:
     sys.exit(1)
 
 body = json.dumps(payload, ensure_ascii=False)
-ctl = f"/tmp/surface-ctl-{user}@{host}"
+ssh_port = "2222" if host == "127.0.0.1" else "22"
+ctl = f"/tmp/surface-ctl-{user}@{host}-{ssh_port}"
 ssh_cmd = [
     "ssh",
-    "-i", "/root/.ssh/surface_ed25519",
+    "-p", ssh_port, "-i", "/root/.ssh/surface_ed25519",
     "-o", "BatchMode=yes",
     "-o", "StrictHostKeyChecking=accept-new",
     "-o", "ConnectTimeout=2",

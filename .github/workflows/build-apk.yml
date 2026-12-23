@@ -46,23 +46,23 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v1.4.0.apk
+          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v1.5.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Surface4Touch-APK
-          path: Surface4Touch-v1.4.0.apk
+          path: Surface4Touch-v1.5.0.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.4.0"
+          TAG="v1.5.0"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Surface4Touch-v1.4.0.apk --clobber
+            gh release upload "$TAG" Surface4Touch-v1.5.0.apk --clobber
           else
-            gh release create "$TAG" Surface4Touch-v1.4.0.apk \
-              --title "Surface 4 Touch v1.4.0 (Android APK)" \
-              --notes "Eigenständige signierte Android-APK für Surface 4 Touch (Status, Touch-Fokus, CPU-Kühlung & Auto-Governor, Marvell/Wake/BT-Audio Fixes, Supermenü mit Live-Sync & Vorschau, Touchpad, Gaming-Controller, SFTP-Dateibrowser, SSH-Konsole & KI-Agent)."
+            gh release create "$TAG" Surface4Touch-v1.5.0.apk \
+              --title "Surface 4 Touch v1.5.0 (Android APK)" \
+              --notes "Eigenständige signierte Android-APK v1.5.0 für Surface 4 Touch: Automatische WLAN-Suche, USB-Tethering, ADB-Kabel mit automatischer Erkennung beim Einstecken, ADB Pair/Connect sowie Status, Touch-Fokus, CPU-Kühlung & Auto-Governor, Marvell/Wake/BT-Audio Fixes, Supermenü mit Live-Sync & Vorschau, Touchpad, Gaming-Controller, SFTP-Dateibrowser, SSH-Konsole & KI-Agent."
           fi

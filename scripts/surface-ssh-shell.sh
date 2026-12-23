@@ -5,7 +5,9 @@ if [[ -f /tmp/surface-target ]]; then
   [[ -n "$t" ]] && TARGET="$t"
 fi
 echo "Verbinde mit ${TARGET}..."
-ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new "${TARGET}"
+SSH_PORT=22
+[[ "$TARGET" == *"@127.0.0.1" ]] && SSH_PORT=2222
+ssh -p "$SSH_PORT" -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new "${TARGET}"
 echo ""
 echo "SSH-Verbindung beendet. Lokale Shell:"
 exec bash

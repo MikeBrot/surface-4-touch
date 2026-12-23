@@ -8,8 +8,10 @@ HOST_IP="${2:-192.168.178.99}"
 ACT="${3:-menu}"
 ARG="${4:-root}"
 KEY="/root/.ssh/surface_ed25519"
-CTL="/tmp/surface-ctl-${USER_NAME}@${HOST_IP}"
-SSH_OPTS=(-i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3 -o ControlMaster=auto -o "ControlPath=${CTL}" -o ControlPersist=300)
+SSH_PORT=22
+[[ "$HOST_IP" == "127.0.0.1" ]] && SSH_PORT=2222
+CTL="/tmp/surface-ctl-${USER_NAME}@${HOST_IP}-${SSH_PORT}"
+SSH_OPTS=(-i "$KEY" -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3 -o ControlMaster=auto -o "ControlPath=${CTL}" -o ControlPersist=300)
 
 ENV_PREFIX='export XDG_RUNTIME_DIR=/run/user/$(id -u); export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | grep -v lock | head -n1 | xargs -r basename); [ -z "$WAYLAND_DISPLAY" ] && export WAYLAND_DISPLAY=wayland-1; export DISPLAY=:0; export HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/$(id -u)/hypr/ 2>/dev/null | head -n1); export OMARCHY_PATH="$HOME/omarchy"; export PATH="$OMARCHY_PATH/bin:$HOME/.local/bin:$PATH";'
 
