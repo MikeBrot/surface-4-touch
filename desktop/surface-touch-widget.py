@@ -158,9 +158,9 @@ class SurfaceWidgetApp(tk.Tk):
         self.resizable(True, True)
         self.compact = False
         self.cur_w = 350
-        self.cur_h = 520
+        self.cur_h = 560
         self.geometry(f"{self.cur_w}x{self.cur_h}")
-        self.minsize(240, 84)
+        self.minsize(250, 140)
         self.after(250, self._float_in_hyprland)
 
         self.var_act = tk.IntVar(value=24)
@@ -238,6 +238,20 @@ class SurfaceWidgetApp(tk.Tk):
 
         self.lbl_msg = tk.Label(hdr, textvariable=self.var_msg, bg=CARD, fg=ACCENT, font=("Sans", 8), anchor="w")
         self.lbl_msg.pack(fill="x", pady=(1, 0))
+
+        # Pinned bottom tablet bar: big SUPER and SUPER + SPACE buttons (always visible)
+        bot = tk.Frame(self, bg=CARD, highlightbackground=ACCENT, highlightthickness=1, padx=8, pady=7)
+        bot.pack(side="bottom", fill="x", padx=8, pady=(4, 8))
+        tk.Button(
+            bot, text="SUPER", command=self.press_super,
+            bg="#0C4A6E", fg=FG, activebackground=ACCENT, activeforeground="#081018",
+            relief="flat", bd=0, padx=10, pady=12, font=("Sans", 11, "bold"), cursor="hand2"
+        ).pack(side="left", fill="x", expand=True, padx=(0, 5))
+        tk.Button(
+            bot, text="SUPER + SPACE", command=self.press_super_space,
+            bg="#15803D", fg=FG, activebackground=GREEN, activeforeground="#081018",
+            relief="flat", bd=0, padx=10, pady=12, font=("Sans", 11, "bold"), cursor="hand2"
+        ).pack(side="left", fill="x", expand=True, padx=(5, 0))
 
         # Scrollable main container (hidden in compact mode)
         self.body_wrap = tk.Frame(self, bg=BG)
@@ -436,14 +450,27 @@ class SurfaceWidgetApp(tk.Tk):
         env = self._hypr_env()
         subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", f"exact {self.cur_w} {self.cur_h},title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+    def press_super(self):
+        env = self._hypr_env()
+        subprocess.Popen(["wtype", "-k", "Super_L"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.var_msg.set("Super-Taste gesendet")
+
+    def press_super_space(self):
+        env = self._hypr_env()
+        subprocess.Popen(
+            ["omarchy-shell", "shell", "toggle", "omarchy.menu", '{"menu":"root"}'],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        self.var_msg.set("Super + Space (Omarchy-Menü) ausgelöst")
+
     def toggle_compact(self):
         self.compact = not self.compact
         env = self._hypr_env()
         if self.compact:
             self.body_wrap.pack_forget()
             self.btn_mode.config(text="Öffnen")
-            self.geometry("270x88")
-            subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", "exact 270 88,title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.geometry("290x150")
+            subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", "exact 290 150,title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
             self.body_wrap.pack(fill="both", expand=True)
             self.btn_mode.config(text="Klein")
