@@ -21,6 +21,11 @@ widget "Surface Touch" {
   state editHost = ""
   state editUser = ""
   state editing = false
+  state activeTab = "status"
+  state kbText = ""
+  state padAccX = 0
+  state padAccY = 0
+  state padSens = 2
   state msg = "Bereit für Touch-Steuerung"
 
   on usbScanOut {
@@ -153,9 +158,249 @@ widget "Surface Touch" {
 
     Column {
       fill: true
-      padding: [16, 14]
-      gap: 12
-      scroll: true
+      padding: [12, 10]
+      gap: 10
+
+      // Top 3-Tab Switcher
+      Row {
+        fill: width
+        gap: 6
+        Button {
+          text: "Status"
+          color: activeTab == "status" ? accent : muted
+          weight: 1
+          onTap: activeTab = "status"
+        }
+        Button {
+          text: "Pad & Tasten"
+          color: activeTab == "pad" ? accent : muted
+          weight: 1
+          onTap: {
+            activeTab = "pad"
+            run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
+          }
+        }
+        Button {
+          text: "Terminal"
+          color: activeTab == "term" ? accent : muted
+          weight: 1
+          onTap: {
+            run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
+            activeTab = "term"
+          }
+        }
+      }
+
+      if activeTab == "term" {
+        Box {
+          fill: true
+          weight: 1
+          border: 1
+          borderColor: border
+          radius: 12
+          clip: true
+          padding: 0
+          Terminal {
+            fill: true
+            command: "/usr/local/bin/surface-ssh-shell"
+          }
+        }
+      } else if activeTab == "pad" {
+        Column {
+          fill: true
+          weight: 1
+          gap: 8
+
+          // Touchpad area (non-scrolling)
+          Box {
+            fill: true
+            weight: 1
+            background: alpha(surface, 0.85)
+            border: 1
+            borderColor: accent
+            radius: 16
+            align: center
+            padding: 12
+            onTap: {
+              run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click left")
+            }
+            onDrag: {
+              padAccX = padAccX + dx * padSens
+              padAccY = padAccY + dy * padSens
+              if abs(padAccX) + abs(padAccY) >= 10 {
+                let mx = int(round(padAccX))
+                let my = int(round(padAccY))
+                padAccX = 0
+                padAccY = 0
+                run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+              }
+            }
+            onDragEnd: {
+              if abs(padAccX) >= 1 || abs(padAccY) >= 1 {
+                let mx = int(round(padAccX))
+                let my = int(round(padAccY))
+                padAccX = 0
+                padAccY = 0
+                run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+              }
+            }
+            Column {
+              align: center
+              gap: 4
+              Text { text: "SURFACE TOUCHPAD"; style: label; color: accent; bold: true }
+              Text { text: "Wischen = Maus · Tippen = Links-Klick"; style: small; color: muted }
+            }
+          }
+
+          // Mouse buttons & scroll
+          Row {
+            fill: width
+            gap: 6
+            Button {
+              text: "Links"
+              color: green
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click left")
+            }
+            Button {
+              text: "2x"
+              color: accent
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click double")
+            }
+            Button {
+              text: "Rechts"
+              color: yellow
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} click right")
+            }
+            Button {
+              text: "▲"
+              color: muted
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} scroll 3")
+            }
+            Button {
+              text: "▼"
+              color: muted
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} scroll -3")
+            }
+          }
+
+          // Keyboard text input
+          Row {
+            fill: width
+            gap: 6
+            align: center
+            Input {
+              weight: 1
+              text: kbText
+              placeholder: "Text ans Surface tippen..."
+              clear: true
+              onChange: kbText = value
+              onSubmit: {
+                if value != "" {
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} type ${sh(value)}")
+                  kbText = ""
+                }
+              }
+            }
+            Button {
+              text: "Senden"
+              color: green
+              onTap: {
+                if kbText != "" {
+                  let txt = kbText
+                  kbText = ""
+                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} type ${sh(txt)}")
+                }
+              }
+            }
+          }
+
+          // Special keys row 1
+          Row {
+            fill: width
+            gap: 5
+            Button {
+              text: "Esc"
+              color: muted
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Escape")
+            }
+            Button {
+              text: "Tab"
+              color: muted
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Tab")
+            }
+            Button {
+              text: "Super"
+              color: accent
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key super")
+            }
+            Button {
+              text: "⌫"
+              color: yellow
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key BackSpace")
+            }
+            Button {
+              text: "↵"
+              color: green
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Return")
+            }
+          }
+
+          // Special keys row 2 (Arrows + Shortcuts)
+          Row {
+            fill: width
+            gap: 5
+            Button {
+              text: "←"
+              color: muted
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Left")
+            }
+            Button {
+              text: "↑"
+              color: muted
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Up")
+            }
+            Button {
+              text: "↓"
+              color: muted
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Down")
+            }
+            Button {
+              text: "→"
+              color: muted
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key Right")
+            }
+            Button {
+              text: "^C"
+              color: red
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key ctrl+c")
+            }
+            Button {
+              text: "^V"
+              color: accent
+              weight: 1
+              onTap: run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} key ctrl+v")
+            }
+          }
+        }
+      } else {
+        Column {
+          fill: true
+          weight: 1
+          padding: [4, 2]
+          gap: 12
+          scroll: true
 
       // Live Header
       Box {
@@ -973,6 +1218,8 @@ widget "Surface Touch" {
               }
             }
           }
+        }
+      }
         }
       }
     }
