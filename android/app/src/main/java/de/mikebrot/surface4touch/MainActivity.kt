@@ -378,7 +378,7 @@ private fun SurfaceTouchApp() {
                             [Stylus]
                             Disable = $sDis
                             EOF
-                            for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart "$u"; done
+                            for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart "${'$'}u"; done
                         """.trimIndent()
                         runAdminAction("Touch-Fokus anwenden", script, useSudo = true)
                     },
@@ -425,7 +425,7 @@ private fun SurfaceTouchApp() {
                               iw dev wlp1s0 set power_save off 2>/dev/null || true
                               rfkill block bluetooth 2>/dev/null || true; sleep 1; rfkill unblock bluetooth 2>/dev/null || true
                               systemctl restart bluetooth 2>/dev/null || true
-                              for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart "$u" 2>/dev/null || true; done
+                              for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart "${'$'}u" 2>/dev/null || true; done
                             fi
                             HOOK
                             chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh
