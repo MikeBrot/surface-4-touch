@@ -2,6 +2,7 @@
 """Fast SSH-multiplexed remote mouse, keyboard & gaming pad sender with anti-backlog lock."""
 import fcntl
 import json
+import os
 import subprocess
 import sys
 
@@ -12,6 +13,9 @@ user = sys.argv[1]
 host = sys.argv[2]
 action = sys.argv[3]
 args = sys.argv[4:]
+
+if action == "move" and os.path.exists("/tmp/surface-pad-off"):
+    sys.exit(0)
 
 try:
     with open("/tmp/surface-target", "w") as f:

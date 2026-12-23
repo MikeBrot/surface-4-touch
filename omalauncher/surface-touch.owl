@@ -39,6 +39,20 @@ widget "Surface Touch" {
   state padSens = 4 persist
   state gameSens = 4 persist
   state padEnabled = true persist
+  state padSending = false
+  state moveResp = null
+
+  on moveResp {
+    if padEnabled && (activeTab == "pad" || activeTab == "game") && (abs(padAccX) >= 2 || abs(padAccY) >= 2) {
+      let mx = int(round(padAccX))
+      let my = int(round(padAccY))
+      padAccX = 0
+      padAccY = 0
+      moveResp = run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+    } else {
+      padSending = false
+    }
+  }
   state msg = "Bereit für Touch-Steuerung"
 
   on usbScanOut {
@@ -578,8 +592,11 @@ widget "Surface Touch" {
                 padEnabled = !padEnabled
                 padAccX = 0
                 padAccY = 0
+                padSending = false
                 if !padEnabled {
-                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} release_all")
+                  run("touch /tmp/surface-pad-off && /usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} release_all")
+                } else {
+                  run("rm -f /tmp/surface-pad-off")
                 }
               }
             }
@@ -625,18 +642,28 @@ widget "Surface Touch" {
               if padEnabled {
                 padAccX = padAccX + dx * gameSens
                 padAccY = padAccY + dy * gameSens
-                if abs(padAccX) + abs(padAccY) >= 18 {
+                if !padSending && (abs(padAccX) >= 4 || abs(padAccY) >= 4) {
                   let mx = int(round(padAccX))
                   let my = int(round(padAccY))
                   padAccX = 0
                   padAccY = 0
-                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+                  padSending = true
+                  moveResp = run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
                 }
               }
             }
             onDragEnd: {
-              padAccX = 0
-              padAccY = 0
+              if padEnabled && !padSending && (abs(padAccX) >= 1 || abs(padAccY) >= 1) {
+                let mx = int(round(padAccX))
+                let my = int(round(padAccY))
+                padAccX = 0
+                padAccY = 0
+                padSending = true
+                moveResp = run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+              } else {
+                padAccX = 0
+                padAccY = 0
+              }
             }
             Column {
               align: center
@@ -866,8 +893,11 @@ widget "Surface Touch" {
                 padEnabled = !padEnabled
                 padAccX = 0
                 padAccY = 0
+                padSending = false
                 if !padEnabled {
-                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} release_all")
+                  run("touch /tmp/surface-pad-off && /usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} release_all")
+                } else {
+                  run("rm -f /tmp/surface-pad-off")
                 }
               }
             }
@@ -908,18 +938,28 @@ widget "Surface Touch" {
               if padEnabled {
                 padAccX = padAccX + dx * padSens
                 padAccY = padAccY + dy * padSens
-                if abs(padAccX) + abs(padAccY) >= 18 {
+                if !padSending && (abs(padAccX) >= 4 || abs(padAccY) >= 4) {
                   let mx = int(round(padAccX))
                   let my = int(round(padAccY))
                   padAccX = 0
                   padAccY = 0
-                  run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+                  padSending = true
+                  moveResp = run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
                 }
               }
             }
             onDragEnd: {
-              padAccX = 0
-              padAccY = 0
+              if padEnabled && !padSending && (abs(padAccX) >= 1 || abs(padAccY) >= 1) {
+                let mx = int(round(padAccX))
+                let my = int(round(padAccY))
+                padAccX = 0
+                padAccY = 0
+                padSending = true
+                moveResp = run("/usr/local/bin/surface-remote ${sh(sshUser)} ${sh(host)} move ${mx} ${my}")
+              } else {
+                padAccX = 0
+                padAccY = 0
+              }
             }
             Column {
               align: center
