@@ -155,9 +155,13 @@ class SurfaceWidgetApp(tk.Tk):
         super().__init__()
         self.title("Surface 4 Touch Widget")
         self.configure(bg=BG)
+        self.resizable(True, True)
         self.compact = False
-        self.geometry("350x520")
-        self.minsize(250, 84)
+        self.cur_w = 350
+        self.cur_h = 520
+        self.geometry(f"{self.cur_w}x{self.cur_h}")
+        self.minsize(240, 84)
+        self.after(250, self._float_in_hyprland)
 
         self.var_act = tk.IntVar(value=24)
         self.var_deact = tk.IntVar(value=20)
@@ -214,6 +218,15 @@ class SurfaceWidgetApp(tk.Tk):
         )
         self.btn_mode.pack(side="right")
 
+        tk.Button(
+            top_row, text="+", command=lambda: self.step_size(50, 70),
+            bg="#22304A", fg=FG, relief="flat", padx=6, pady=2, font=("Sans", 8, "bold"), cursor="hand2"
+        ).pack(side="right", padx=(0, 3))
+        tk.Button(
+            top_row, text="-", command=lambda: self.step_size(-50, -70),
+            bg="#22304A", fg=FG, relief="flat", padx=6, pady=2, font=("Sans", 8, "bold"), cursor="hand2"
+        ).pack(side="right", padx=(0, 3))
+
         self.lbl_badge = tk.Label(top_row, text="...", bg=CARD, fg=GREEN, font=("Sans", 9, "bold"), padx=6)
         self.lbl_badge.pack(side="right")
 
@@ -232,10 +245,15 @@ class SurfaceWidgetApp(tk.Tk):
         self.scroll_frame = tk.Frame(canvas, bg=BG)
         self.scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         win_id = canvas.create_window((0, 0), window=self.scroll_frame, anchor="nw")
-        canvas.bind("<Configure>", lambda e: canvas.itemconfig(win_id, width=e.width))
+        canvas.bind("<Configure>", self._on_canvas_resize)
+        self._canvas = canvas
+        self._win_id = win_id
         canvas.configure(yscrollcommand=scrollbar.set)
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+
+        grip = ttk.Sizegrip(self)
+        grip.place(relx=1.0, rely=1.0, anchor="se")
 
         # 1. Problems card
         self.card_issues = self._card(self.scroll_frame, border=YELLOW)
@@ -372,16 +390,50 @@ class SurfaceWidgetApp(tk.Tk):
         sc.pack(fill="x", pady=(0, 2))
         var.trace_add("write", lambda *_: (sc.set(var.get()), val_lbl.config(text=fmt(var.get()))))
 
+    def _hypr_env(self):
+        env = os.environ.copy()
+        uid = os.getuid()
+        hdir = f"/run/user/{uid}/hypr"
+        if "HYPRLAND_INSTANCE_SIGNATURE" not in env and os.path.isdir(hdir):
+            sigs = [d for d in os.listdir(hdir) if os.path.isdir(os.path.join(hdir, d))]
+            if sigs:
+                env["HYPRLAND_INSTANCE_SIGNATURE"] = sigs[0]
+        return env
+
+    def _float_in_hyprland(self):
+        env = self._hypr_env()
+        sel = "title:Surface 4 Touch Widget"
+        subprocess.run(["hyprctl", "dispatch", "setfloating", sel], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", f"exact {self.cur_w} {self.cur_h},{sel}"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _on_canvas_resize(self, e):
+        self._canvas.itemconfig(self._win_id, width=e.width)
+        wl = max(180, e.width - 44)
+        self.lbl_issues.config(wraplength=wl)
+        self.lbl_conn.config(wraplength=wl)
+
+    def step_size(self, dw, dh):
+        if self.compact:
+            self.toggle_compact()
+        self.cur_w = max(260, min(900, self.cur_w + dw))
+        self.cur_h = max(260, min(860, self.cur_h + dh))
+        self.geometry(f"{self.cur_w}x{self.cur_h}")
+        env = self._hypr_env()
+        subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", f"exact {self.cur_w} {self.cur_h},title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     def toggle_compact(self):
         self.compact = not self.compact
+        env = self._hypr_env()
         if self.compact:
             self.body_wrap.pack_forget()
             self.btn_mode.config(text="Öffnen")
-            self.geometry("260x88")
+            self.geometry("270x88")
+            subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", "exact 270 88,title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
             self.body_wrap.pack(fill="both", expand=True)
             self.btn_mode.config(text="Klein")
-            self.geometry("350x520")
+            self.geometry(f"{self.cur_w}x{self.cur_h}")
+            subprocess.run(["hyprctl", "dispatch", "resizewindowpixel", f"exact {self.cur_w} {self.cur_h},title:Surface 4 Touch Widget"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def preset_finger(self):
         self.var_act.set(18); self.var_deact.set(14); self.var_stab.set(25)
