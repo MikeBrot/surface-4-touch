@@ -6,11 +6,12 @@ set -euo pipefail
 USER_NAME="${1:-oparchy}"
 HOST_IP="${2:-192.168.178.99}"
 ACT="${3:-menu}"
+ARG="${4:-root}"
 KEY="/root/.ssh/surface_ed25519"
 CTL="/tmp/surface-ctl-${USER_NAME}@${HOST_IP}"
 SSH_OPTS=(-i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3 -o ControlMaster=auto -o "ControlPath=${CTL}" -o ControlPersist=300)
 
-ENV_PREFIX='export XDG_RUNTIME_DIR=/run/user/$(id -u); export WAYLAND_DISPLAY=wayland-1; export DISPLAY=:0; export HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/$(id -u)/hypr/ 2>/dev/null | head -n1);'
+ENV_PREFIX='export XDG_RUNTIME_DIR=/run/user/$(id -u); export WAYLAND_DISPLAY=$(ls /run/user/$(id -u)/wayland-* 2>/dev/null | grep -v lock | head -n1 | xargs -r basename); [ -z "$WAYLAND_DISPLAY" ] && export WAYLAND_DISPLAY=wayland-1; export DISPLAY=:0; export HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/$(id -u)/hypr/ 2>/dev/null | head -n1); export OMARCHY_PATH="$HOME/omarchy"; export PATH="$OMARCHY_PATH/bin:$HOME/.local/bin:$PATH";'
 
 if [[ "$ACT" == "shot" ]]; then
   OUT="/tmp/surface-shot-$(date +%s).png"
@@ -25,8 +26,13 @@ if [[ "$ACT" == "shot" ]]; then
   exit 0
 fi
 
+SAFE_ARG=$(printf '%s' "$ARG" | tr -cd 'a-zA-Z0-9._-')
+[ -z "$SAFE_ARG" ] && SAFE_ARG="root"
+
 case "$ACT" in
-  menu)       CMD='setsid nohup omarchy-shell shell toggle omarchy.menu '\''{"menu":"root"}'\'' >/dev/null 2>&1 </dev/null &' ;;
+  menu)       CMD='omarchy-shell shell toggle omarchy.menu '\''{"menu":"root"}'\'' >/dev/null 2>&1 &' ;;
+  summon)     CMD="omarchy-shell shell summon omarchy.menu '{\"menu\":\"${SAFE_ARG}\"}' >/dev/null 2>&1 &" ;;
+  hide)       CMD='omarchy-shell shell hide omarchy.menu >/dev/null 2>&1 &' ;;
   apps)       CMD='setsid nohup omarchy-shell ipc omarchy.dock.apps >/dev/null 2>&1 </dev/null &' ;;
   themes)     CMD='setsid nohup omarchy-shell shell toggle omarchy.menu '\''{"menu":"theme"}'\'' >/dev/null 2>&1 </dev/null &' ;;
   wallpaper)  CMD='setsid nohup omarchy-shell shell toggle omarchy.menu '\''{"menu":"background"}'\'' >/dev/null 2>&1 </dev/null &' ;;

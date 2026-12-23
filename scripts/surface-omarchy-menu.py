@@ -33,7 +33,8 @@ if mode == "run":
         'export WAYLAND_DISPLAY=wayland-1; '
         'export DISPLAY=:0; '
         'export HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/$(id -u)/hypr/ 2>/dev/null | head -n1); '
-        'export PATH="$HOME/omarchy/bin:$HOME/.local/bin:$PATH"; '
+        'export OMARCHY_PATH="$HOME/omarchy"; '
+        'export PATH="$OMARCHY_PATH/bin:$HOME/.local/bin:$PATH"; '
         f'setsid nohup bash -lc {shlex.quote(act)} >/dev/null 2>&1 </dev/null &'
     )
     subprocess.run(ssh_base + [remote_cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)

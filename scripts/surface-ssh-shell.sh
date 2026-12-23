@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-TARGET="user@192.168.1.100"
+TARGET="oparchy@192.168.178.99"
 if [[ -f /tmp/surface-target ]]; then
   t="$(head -n1 /tmp/surface-target | tr -d '\r\n')"
   [[ -n "$t" ]] && TARGET="$t"

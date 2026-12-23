@@ -12,10 +12,10 @@ widget "Surface Touch" {
   size: 3x3
   minSize: 2x2
 
-  state host = "192.168.1.100" persist
-  state wifiHost = "192.168.1.100" persist
+  state host = "192.168.178.99" persist
+  state wifiHost = "192.168.178.99" persist
   state port = "8799" persist
-  state sshUser = "user" persist
+  state sshUser = "oparchy" persist
   state connMode = "WLAN" persist
   state usbScanOut = null
   state editHost = ""
@@ -25,7 +25,7 @@ widget "Surface Touch" {
   state kbText = ""
   state agentName = "agy" persist
   state agentPrompt = ""
-  state remoteDir = "/home/user" persist
+  state remoteDir = "/home/oparchy" persist
   state fileMsg = "Tippen: Ordner öffnen oder Datei aufs Handy laden"
   state xferOut = null
   state shotPath = ""
@@ -88,6 +88,7 @@ widget "Surface Touch" {
   state alertedLimit = false
   state autoCoolOn = true persist
   state autoCoolTemp = 75 persist
+  state autoGovOn = false persist
   state cpuMaxPct = 100 persist
 
   on xferOut {
@@ -106,7 +107,7 @@ widget "Surface Touch" {
   source st = cmd("curl -sf --max-time 2 http://${sh(host)}:${sh(port)}/status 2>/dev/null || echo '{\"online\":false}'") json every 5s
   source surfFiles = cmd("/usr/local/bin/surface-ls ${sh(sshUser)} ${sh(host)} ${sh(remoteDir)}") json every 15s
   source omaMenu = cmd("/usr/local/bin/surface-omarchy-menu list ${sh(sshUser)} ${sh(host)} ${sh(menuParent)} ${sh(menuQuery)}") json every 30s
-  source diag = cmd("ssh -i /root/.ssh/surface_ed25519 -o BatchMode=yes -o ConnectTimeout=2 ${sh(sshUser)}@${sh(host)} \"python3 -c 'import json,os,subprocess; run=lambda c: subprocess.run(c,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=2).stdout.strip(); rd=lambda p,d=\\\"\\\": open(p).read().strip() if os.path.exists(p) else d; t=int(rd(\\\"/sys/class/thermal/thermal_zone5/temp\\\",\\\"0\\\"))//1000; nt=rd(\\\"/sys/devices/system/cpu/intel_pstate/no_turbo\\\",\\\"0\\\"); cap=int(rd(\\\"/sys/class/power_supply/BAT1/capacity\\\",\\\"0\\\")); bst=rd(\\\"/sys/class/power_supply/BAT1/status\\\",\\\"Unknown\\\"); ac=rd(\\\"/sys/class/power_supply/ADP1/online\\\",\\\"0\\\")==\\\"1\\\"; pw=round(int(rd(\\\"/sys/class/power_supply/BAT1/power_now\\\",\\\"0\\\"))/1000000,1); ef=int(rd(\\\"/sys/class/power_supply/BAT1/energy_full\\\",\\\"0\\\")); ed=int(rd(\\\"/sys/class/power_supply/BAT1/energy_full_design\\\",\\\"1\\\")); cyc=int(rd(\\\"/sys/class/power_supply/BAT1/cycle_count\\\",\\\"0\\\")); hp=round(ef*100/ed) if ed>0 else 0; ssid=run([\\\"nmcli\\\",\\\"-t\\\",\\\"-f\\\",\\\"active,ssid\\\",\\\"dev\\\",\\\"wifi\\\"]) ; ssid=next((l.split(\\\":\\\",1)[1] for l in ssid.splitlines() if l.startswith(\\\"yes:\\\")),\\\"\\\"); btd=[l.split(\\\" \\\",2)[2] for l in run([\\\"bluetoothctl\\\",\\\"devices\\\",\\\"Connected\\\"]).splitlines() if len(l.split(\\\" \\\",2))>=3]; usbs=[l.strip() for l in run([\\\"lsblk\\\",\\\"-ndo\\\",\\\"NAME,SIZE,TRAN,MODEL\\\"]).splitlines() if \\\" usb \\\" in \\\" \\\"+l+\\\" \\\"]; print(json.dumps({\\\"ok\\\":True,\\\"tempC\\\":t,\\\"turboOn\\\":nt==\\\"0\\\",\\\"profile\\\":run([\\\"powerprofilesctl\\\",\\\"get\\\"]),\\\"thermald\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"thermald\\\"])==\\\"active\\\",\\\"bt\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"bluetooth\\\"])==\\\"active\\\",\\\"marvellFix\\\":os.path.exists(\\\"/etc/modprobe.d/surface-marvell.conf\\\"),\\\"wakeHook\\\":os.path.exists(\\\"/usr/lib/systemd/system-sleep/surface-resume.sh\\\"),\\\"wifiPs\\\":\\\"on\\\" in run([\\\"iw\\\",\\\"dev\\\",\\\"wlp1s0\\\",\\\"get\\\",\\\"power_save\\\"]),\\\"batPct\\\":cap,\\\"batStatus\\\":bst,\\\"acOnline\\\":ac,\\\"powerW\\\":pw,\\\"batHealth\\\":hp,\\\"batCycles\\\":cyc,\\\"ssid\\\":ssid,\\\"btDevs\\\":btd[:4],\\\"usbDisks\\\":usbs[:4]}))'\" 2>/dev/null || echo '{\"ok\":false}'") json every 10s
+  source diag = cmd("/usr/local/bin/surface-diag ${sh(sshUser)} ${sh(host)}") json every 10s
 
   let online = st != null && st.online == true
   let touchOk = online && st.touchOk == true
@@ -117,12 +118,19 @@ widget "Surface Touch" {
   let diagOk = diag != null && diag.ok == true
   let tempC = diagOk ? (diag.tempC ?? 0) : 0
   let turboOn = diagOk && diag.turboOn == true
+  let cpuProfile = diagOk ? (diag.profile ?? "") : ""
+  let cpuGov = diagOk ? (diag.gov ?? "") : ""
   let tempHigh = diagOk && tempC >= 68
   let btBad = diagOk && diag.bt != true
   let thermaldBad = diagOk && diag.thermald != true
   let marvellMissing = diagOk && diag.marvellFix != true
   let wakeMissing = diagOk && diag.wakeHook != true
+  let marvellWakeInstalled = diagOk && !marvellMissing && !wakeMissing
   let wifiPsOn = diagOk && diag.wifiPs == true
+  let bootDefaultInstalled = diagOk && diag.bootDefault == true
+  let autoCoolInstalled = diagOk && diag.autoCoolInstalled == true
+  let autoGovInstalled = diagOk && diag.autoGovInstalled == true
+  let btAudioInstalled = diagOk && diag.btAudioFix == true
   let batPct = diagOk ? (diag.batPct ?? 0) : 0
   let acOnline = diagOk && diag.acOnline == true
   let batStatus = diagOk ? (diag.batStatus ?? "Unknown") : "Unknown"
@@ -133,7 +141,7 @@ widget "Surface Touch" {
   let btDevs = diagOk ? (diag.btDevs ?? []) : []
   let usbDisks = diagOk ? (diag.usbDisks ?? []) : []
   let fileItems = (surfFiles != null && surfFiles.ok == true) ? (surfFiles.items ?? []) : []
-  let fileParent = (surfFiles != null && surfFiles.parent != null) ? surfFiles.parent : "/home/user"
+  let fileParent = (surfFiles != null && surfFiles.parent != null) ? surfFiles.parent : "/home/oparchy"
   let diskUsed = (surfFiles != null && surfFiles.diskUsed != null) ? surfFiles.diskUsed : 0
   let diskTotal = (surfFiles != null && surfFiles.diskTotal != null) ? surfFiles.diskTotal : 0
   let diskPct = (surfFiles != null && surfFiles.diskPct != null) ? surfFiles.diskPct : 0
@@ -234,6 +242,8 @@ widget "Surface Touch" {
             weight: 1
             onTap: {
               activeTab = "menu"
+              menuMsg = "Supermenü auf dem Surface geöffnet"
+              run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} summon ${sh(menuParent)}")
               refresh()
             }
           }
@@ -323,8 +333,11 @@ widget "Surface Touch" {
                     onTap: {
                       if menuQuery != "" {
                         menuQuery = ""
+                        run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} summon ${sh(menuParent)}")
                       } else {
-                        menuParent = menuUp != "" ? menuUp : "root"
+                        let nextP = menuUp != "" ? menuUp : "root"
+                        menuParent = nextP
+                        run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} summon ${sh(nextP)}")
                       }
                       refresh()
                     }
@@ -410,11 +423,13 @@ widget "Surface Touch" {
                     menuQuery = ""
                     menuParent = m.id
                     menuMsg = "${m.label}"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} summon ${sh(m.id)}")
                     refresh()
                   } else if m.kind == "link" && m.target != "" {
                     menuQuery = ""
                     menuParent = m.target
                     menuMsg = "${m.label}"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} summon ${sh(m.target)}")
                     refresh()
                   } else if m.action != "" {
                     menuMsg = "Starte: ${m.label}"
@@ -1188,6 +1203,14 @@ widget "Surface Touch" {
           }
           if online && !surfaceKernel {
             Text { text: "• Falscher Kernel aktiv — in linux-surface neu starten"; style: small; color: red }
+            Button {
+              text: "Surface-Kernel als Standard setzen"
+              color: green
+              onTap: {
+                msg = "Setze linux-surface als Standard-Kernel in Limine..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo ~/.local/bin/surface-boot-default' && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 2; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Boot")
+              }
+            }
           }
           if online && !iptsdOk {
             Text { text: "• Touch-Dienst iptsd läuft nicht"; style: small; color: red }
@@ -1227,6 +1250,45 @@ widget "Surface Touch" {
               style: small
               color: green
             }
+          }
+        }
+      }
+
+      // Installations-Uebersicht aller Surface-Fixes
+      Box {
+        fill: width
+        background: alpha(surface, 0.78)
+        border: 1
+        borderColor: border
+        radius: 14
+        padding: 12
+
+        Column {
+          gap: 6
+          Text { text: "INSTALLIERTE FIXES & DIENSTE"; style: label; color: accent; bold: true }
+          Row {
+            fill: width
+            justify: spaceBetween
+            Text { text: touchOk ? "✓ Touch & Kernel" : "○ Touch & Kernel"; style: small; color: touchOk ? green : yellow }
+            Text { text: bootDefaultInstalled ? "✓ Boot-Standard" : "○ Boot-Standard"; style: small; color: bootDefaultInstalled ? green : yellow }
+          }
+          Row {
+            fill: width
+            justify: spaceBetween
+            Text { text: marvellWakeInstalled ? "✓ Marvell & Wake" : "○ Marvell & Wake"; style: small; color: marvellWakeInstalled ? green : yellow }
+            Text { text: btAudioInstalled ? "✓ BT-Audio Fix" : "○ BT-Audio Fix"; style: small; color: btAudioInstalled ? green : yellow }
+          }
+          Row {
+            fill: width
+            justify: spaceBetween
+            Text { text: autoCoolInstalled ? "✓ Auto-Kühlung" : "○ Auto-Kühlung"; style: small; color: autoCoolInstalled ? green : muted }
+            Text { text: autoGovInstalled ? "✓ Auto-Governor" : "○ Auto-Governor"; style: small; color: autoGovInstalled ? green : muted }
+          }
+          Row {
+            fill: width
+            justify: spaceBetween
+            Text { text: (diagOk && !thermaldBad) ? "✓ Thermald aktiv" : "○ Thermald aus"; style: small; color: (diagOk && !thermaldBad) ? green : red }
+            Text { text: (diagOk && !wifiPsOn) ? "✓ WLAN PowerSave aus" : "○ WLAN PowerSave an"; style: small; color: (diagOk && !wifiPsOn) ? green : yellow }
           }
         }
       }
@@ -1685,7 +1747,7 @@ widget "Surface Touch" {
               let stab = fixed(stabHundredths / 100, 2)
               let szMax = fixed(sizeMaxTenths / 10, 1)
               msg = "Übertrage Touch-Fokus-Einstellungen auf das Surface..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"printf '[Config]\\n\\n[Touchscreen]\\nDisable = ${tDis}\\nDisableOnPalm = ${palm}\\nDisableOnStylus = ${stLock}\\nOvershoot = ${ov}\\n\\n[Contacts]\\nActivationThreshold = ${act}\\nDeactivationThreshold = ${deact}\\nPositionThresholdMin = ${stab}\\nSizeMin = 0.2\\nSizeMax = ${szMax}\\n\\n[Stylus]\\nDisable = ${sDis}\\n' | sudo tee /etc/iptsd.conf >/dev/null && for u in \\$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \\$1}'); do sudo systemctl restart \\$u; done && echo 'Touch-Fokus aktiv!'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Touch anwenden")
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"printf '[Config]\\n\\n[Touchscreen]\\nDisable = ${tDis}\\nDisableOnPalm = ${palm}\\nDisableOnStylus = ${stLock}\\nOvershoot = ${ov}\\n\\n[Contacts]\\nActivationThreshold = ${act}\\nDeactivationThreshold = ${deact}\\nPositionThresholdMin = ${stab}\\nSizeMin = 0.2\\nSizeMax = ${szMax}\\n\\n[Stylus]\\nDisable = ${sDis}\\n' | sudo tee /etc/iptsd.conf >/dev/null && for u in \\$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \\$1}'); do sudo systemctl restart \\$u; done && echo 'Touch-Fokus aktiv!'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Touch anwenden")
             }
           }
         }
@@ -1708,21 +1770,21 @@ widget "Surface Touch" {
             fill: width
             gap: 6
             Button {
-              text: "Kühl (Turbo aus)"
-              color: green
+              text: (cpuProfile == "power-saver" && !turboOn) ? "✓ Kühl (Turbo aus)" : "Kühl (Turbo aus)"
+              color: (cpuProfile == "power-saver" && !turboOn) ? green : muted
               weight: 1
               onTap: {
                 msg = "Aktiviere Kühl-Modus (Sparprofil + Intel Turbo aus)..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set power-saver && echo 1 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Kühl-Modus aktiv!'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Kühl-Modus")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set power-saver && echo 1 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Kühl-Modus aktiv!'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Kühl-Modus")
               }
             }
             Button {
-              text: "Ausgewogen"
-              color: accent
+              text: cpuProfile == "balanced" ? "✓ Ausgewogen" : "Ausgewogen"
+              color: cpuProfile == "balanced" ? accent : muted
               weight: 1
               onTap: {
                 msg = "Setze Surface auf Ausgewogen..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set balanced && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Ausgewogen (Turbo an)'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Balanced")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set balanced && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Ausgewogen (Turbo an)'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Balanced")
               }
             }
           }
@@ -1731,12 +1793,12 @@ widget "Surface Touch" {
             fill: width
             gap: 6
             Button {
-              text: "Leistung"
-              color: red
+              text: cpuProfile == "performance" ? "✓ Leistung" : "Leistung"
+              color: cpuProfile == "performance" ? red : muted
               weight: 1
               onTap: {
                 msg = "Setze Surface auf volle Leistung..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set performance && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Leistung (Turbo an)'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Leistung")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo powerprofilesctl set performance && echo 0 | sudo tee /sys/devices/system/cpu/intel_pstate/no_turbo >/dev/null && echo 'Profil: Leistung (Turbo an)'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Leistung")
               }
             }
             Button {
@@ -1745,7 +1807,7 @@ widget "Surface Touch" {
               weight: 1
               onTap: {
                 msg = "Lese CPU-Temperatur und Takt vom Surface..."
-                terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo 'Profil:' \\$(powerprofilesctl get); echo 'thermald:' \\$(systemctl is-active thermald); echo 'auto-cool:' \\$(systemctl is-active surface-auto-cool 2>/dev/null || echo aus); echo 'Turbo aus (1=aus, 0=an):' \\$(cat /sys/devices/system/cpu/intel_pstate/no_turbo); for z in /sys/class/thermal/thermal_zone*; do t=\\$(cat \\$z/type 2>/dev/null); v=\\$(cat \\$z/temp 2>/dev/null); echo \\\"\\$t: \\$((v/1000)) C\\\"; done\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Temp")
+                terminal("ssh -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo 'Profil:' \\$(powerprofilesctl get); echo 'Governor:' \\$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null); echo 'EPP:' \\$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null); echo 'thermald:' \\$(systemctl is-active thermald); echo 'auto-cool/gov:' \\$(systemctl is-active surface-auto-cool 2>/dev/null || echo aus); echo 'Turbo aus (1=aus, 0=an):' \\$(cat /sys/devices/system/cpu/intel_pstate/no_turbo); for z in /sys/class/thermal/thermal_zone*; do t=\\$(cat \\$z/type 2>/dev/null); v=\\$(cat \\$z/temp 2>/dev/null); echo \\\"\\$t: \\$((v/1000)) C\\\"; done\"; echo ''; read -p 'Enter zum Schliessen...'", "Surface Temp")
               }
             }
           }
@@ -1777,7 +1839,7 @@ widget "Surface Touch" {
             onTap: {
               let pct = int(cpuMaxPct)
               msg = "Setze maximale CPU-Leistung auf ${pct}%..."
-              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo ${pct} | sudo tee /sys/devices/system/cpu/intel_pstate/max_perf_pct >/dev/null && echo 'CPU-Limit gesetzt: ${pct}%'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface CPU-Limit")
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo ${pct} | sudo tee /sys/devices/system/cpu/intel_pstate/max_perf_pct >/dev/null && echo 'CPU-Limit gesetzt: ${pct}%'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface CPU-Limit")
             }
           }
 
@@ -1805,21 +1867,52 @@ widget "Surface Touch" {
             fill: width
             gap: 6
             Button {
-              text: autoCoolOn ? "Auto-Stufe: AN" : "Auto-Stufe: AUS"
+              text: cpuGov == "powersave" ? "✓ Gov: Powersave" : "○ Gov: Powersave"
+              color: cpuGov == "powersave" ? green : muted
+              weight: 1
+              onTap: {
+                msg = "Setze CPU-Governor auf powersave..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo powersave | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor >/dev/null && echo balance_power | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference >/dev/null && echo 'Governor: powersave (balance_power)'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Governor")
+              }
+            }
+            Button {
+              text: cpuGov == "performance" ? "✓ Gov: Performance" : "○ Gov: Performance"
+              color: cpuGov == "performance" ? yellow : muted
+              weight: 1
+              onTap: {
+                msg = "Setze CPU-Governor auf performance..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor >/dev/null && echo balance_performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference >/dev/null && echo 'Governor: performance'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Governor")
+              }
+            }
+          }
+
+          Row {
+            fill: width
+            gap: 6
+            Button {
+              text: autoCoolOn ? "Auto-Kühl: AN" : "Auto-Kühl: AUS"
               color: autoCoolOn ? green : muted
               weight: 1
               onTap: autoCoolOn = !autoCoolOn
             }
             Button {
-              text: "Auto anwenden"
-              color: yellow
+              text: autoGovOn ? "Auto-Gov: AN" : "Auto-Gov: AUS"
+              color: autoGovOn ? green : muted
               weight: 1
-              onTap: {
-                let en = autoCoolOn ? "true" : "false"
-                let tc = int(autoCoolTemp)
-                msg = "Richte Auto-Leistungsstufe ab ${tc} °C ein..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo bash ~/.local/bin/install-auto-cool.sh ${en} ${tc} balanced\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Auto-Kühlung")
-              }
+              onTap: autoGovOn = !autoGovOn
+            }
+          }
+
+          Button {
+            fill: width
+            text: (autoCoolInstalled || autoGovInstalled) ? "✓ Auto-Regelung aktiv (aktualisieren)" : "○ Auto-Regelung installieren"
+            color: (autoCoolInstalled || autoGovInstalled) ? green : yellow
+            onTap: {
+              let en = autoCoolOn ? "true" : "false"
+              let gv = autoGovOn ? "true" : "false"
+              let tc = int(autoCoolTemp)
+              msg = "Richte Auto-Kühlung (${tc} °C) & Auto-Governor ein..."
+              terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo bash ~/.local/bin/install-auto-cool.sh ${en} ${tc} balanced ${gv}\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Auto-Regelung")
             }
           }
         }
@@ -1887,7 +1980,7 @@ widget "Surface Touch" {
               weight: 1
               onTap: {
                 msg = "Werfe USB-Laufwerke am Surface sicher aus..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"for d in \\$(lsblk -ndo NAME,TRAN | awk '\\$2==\\\"usb\\\" {print \\$1}'); do for p in \\$(lsblk -nlo PATH /dev/\\$d); do sudo umount \\$p 2>/dev/null || true; done; udisksctl power-off -b /dev/\\$d 2>/dev/null || true; echo Ausgeworfen: /dev/\\$d; done; echo Fertig!\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface USB Auswurf")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"for d in \\$(lsblk -ndo NAME,TRAN | awk '\\$2==\\\"usb\\\" {print \\$1}'); do for p in \\$(lsblk -nlo PATH /dev/\\$d); do sudo umount \\$p 2>/dev/null || true; done; udisksctl power-off -b /dev/\\$d 2>/dev/null || true; echo Ausgeworfen: /dev/\\$d; done; echo Fertig!\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface USB Auswurf")
               }
             }
           }
@@ -1896,12 +1989,12 @@ widget "Surface Touch" {
             fill: width
             gap: 8
             Button {
-              text: "Marvell & Wake-Fix"
-              color: green
+              text: marvellWakeInstalled ? "✓ Marvell & Wake-Fix" : "○ Marvell & Wake-Fix"
+              color: marvellWakeInstalled ? green : yellow
               weight: 1
               onTap: {
                 msg = "Installiere Marvell WLAN/BT-Fix & Standby-Wake-Hook..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"printf 'options mwifiex disable_auto_ds=1\\noptions btusb enable_autosuspend=n\\n' | sudo tee /etc/modprobe.d/surface-marvell.conf >/dev/null && printf '[device]\\nwifi.scan-rand-mac-address=no\\n' | sudo tee /etc/NetworkManager/conf.d/90-surface-marvell.conf >/dev/null && printf '#!/bin/sh\\nif [ \\\"\\$1\\\" = \\\"post\\\" ]; then\\n  iw dev wlp1s0 set power_save off 2>/dev/null || true\\n  modprobe -r btusb 2>/dev/null || true\\n  modprobe btusb 2>/dev/null || true\\n  systemctl restart bluetooth 2>/dev/null || true\\n  for u in \\$(systemctl list-units --type=service --all --no-legend \\x27iptsd*\\x27 | awk \\x27{print \\$1}\\x27); do systemctl restart \\$u 2>/dev/null || true; done\\nfi\\n' | sudo tee /usr/lib/systemd/system-sleep/surface-resume.sh >/dev/null && sudo chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh && sudo iw dev wlp1s0 set power_save off 2>/dev/null || true; echo 'Marvell WLAN, Bluetooth & Standby-Fix aktiv!'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Marvell-Fix")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"printf 'options mwifiex disable_auto_ds=1\\noptions btusb enable_autosuspend=n\\n' | sudo tee /etc/modprobe.d/surface-marvell.conf >/dev/null && printf '[device]\\nwifi.scan-rand-mac-address=no\\n' | sudo tee /etc/NetworkManager/conf.d/90-surface-marvell.conf >/dev/null && printf '#!/bin/sh\\nif [ \\\"\\$1\\\" = \\\"post\\\" ]; then\\n  iw dev wlp1s0 set power_save off 2>/dev/null || true\\n  rfkill block bluetooth 2>/dev/null || true; sleep 1; rfkill unblock bluetooth 2>/dev/null || true\\n  systemctl restart bluetooth 2>/dev/null || true\\n  for u in \\$(systemctl list-units --type=service --all --no-legend \\x27iptsd*\\x27 | awk \\x27{print \\$1}\\x27); do systemctl restart \\$u 2>/dev/null || true; done\\nfi\\n' | sudo tee /usr/lib/systemd/system-sleep/surface-resume.sh >/dev/null && sudo chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh && sudo iw dev wlp1s0 set power_save off 2>/dev/null || true; echo 'Marvell WLAN, Bluetooth & Standby-Fix aktiv!'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Marvell-Fix")
               }
             }
             Button {
@@ -1909,8 +2002,8 @@ widget "Surface Touch" {
               color: accent
               weight: 1
               onTap: {
-                msg = "Starte Bluetooth-Treiber und Dienst neu..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo modprobe -r btusb 2>/dev/null || true; sudo modprobe btusb && sudo systemctl restart bluetooth && bluetoothctl power on && echo 'Bluetooth neu gestartet!'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Bluetooth")
+                msg = "Starte Bluetooth sanft neu..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo rfkill block bluetooth 2>/dev/null || true; sleep 1; sudo rfkill unblock bluetooth 2>/dev/null || true; sudo systemctl restart bluetooth && bluetoothctl power on && echo 'Bluetooth neu gestartet!'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Bluetooth")
               }
             }
           }
@@ -1919,12 +2012,26 @@ widget "Surface Touch" {
             fill: width
             gap: 8
             Button {
-              text: "WLAN PowerSave aus"
-              color: yellow
+              text: btAudioInstalled ? "✓ BT-Audio Anti-Stottern" : "○ BT-Audio Anti-Stottern"
+              color: btAudioInstalled ? green : yellow
+              weight: 1
+              onTap: {
+                msg = "Optimiere Bluetooth-Audiopuffer & Priorität..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} '~/.local/bin/surface-bt-audio-fix' && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface BT-Audio Fix")
+              }
+            }
+          }
+
+          Row {
+            fill: width
+            gap: 8
+            Button {
+              text: (diagOk && !wifiPsOn) ? "✓ WLAN PowerSave aus" : "○ WLAN PowerSave aus"
+              color: (diagOk && !wifiPsOn) ? green : yellow
               weight: 1
               onTap: {
                 msg = "Schalte WLAN-Stromsparmodus auf dem Surface aus..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo iw dev wlp1s0 set power_save off && echo 'WLAN PowerSave aus!'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface WLAN")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"sudo iw dev wlp1s0 set power_save off && echo 'WLAN PowerSave aus!'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface WLAN")
               }
             }
             Button {
@@ -1957,12 +2064,12 @@ widget "Surface Touch" {
             fill: width
             gap: 8
             Button {
-              text: "Touch reparieren"
-              color: green
+              text: touchOk ? "✓ Touch installiert" : "○ Touch reparieren"
+              color: touchOk ? green : yellow
               weight: 1
               onTap: {
                 msg = "Starte Touchscreen-Reparatur auf dem Surface..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'bash ~/Downloads/fix-surface-touch.sh --auto' && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Reparatur")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'bash ~/Downloads/fix-surface-touch.sh --auto' && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Reparatur")
               }
             }
             Button {
@@ -1971,7 +2078,7 @@ widget "Surface Touch" {
               weight: 1
               onTap: {
                 msg = "Starte iptsd auf dem Surface neu..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"for u in \\$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \\$1}'); do sudo systemctl restart \\$u; done && echo 'iptsd neu gestartet!'\" && { owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface iptsd")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"for u in \\$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \\$1}'); do sudo systemctl restart \\$u; done && echo 'iptsd neu gestartet!'\" && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 1; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface iptsd")
               }
             }
           }
@@ -1979,6 +2086,15 @@ widget "Surface Touch" {
           Row {
             fill: width
             gap: 8
+            Button {
+              text: bootDefaultInstalled ? "✓ Boot: Surface" : "○ Boot: Surface"
+              color: bootDefaultInstalled ? green : yellow
+              weight: 1
+              onTap: {
+                msg = "Setze linux-surface als Standard-Kernel in Limine..."
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo ~/.local/bin/surface-boot-default' && { owl-send surface-touch.owl set msg 'Fertig!' >/dev/null 2>&1; owl-send surface-touch.owl refresh >/dev/null 2>&1; sleep 2; exit 0; } || read -p 'Fehler! Enter zum Schliessen...'", "Surface Boot")
+              }
+            }
             Button {
               text: "Surface Shell"
               color: muted
@@ -1993,7 +2109,7 @@ widget "Surface Touch" {
               color: red
               onTap: {
                 msg = "Starte Surface neu..."
-                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} 'sudo reboot' && exit 0; exit 0", "Surface Reboot")
+                terminal("ssh -t -i /root/.ssh/surface_ed25519 -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new ${sh(sshUser)}@${sh(host)} \"echo 'Starte Surface neu...' && (systemctl reboot -i 2>/dev/null || sudo systemctl reboot -i)\" && { sleep 1; exit 0; } || { echo ''; read -p 'Neustart fehlgeschlagen! Enter zum Schliessen...'; exit 0; }", "Surface Reboot")
               }
             }
           }
@@ -2042,7 +2158,7 @@ widget "Surface Touch" {
             Input {
               fill: width
               text: editHost
-              placeholder: "Surface IP (z. B. 192.168.1.100)"
+              placeholder: "Surface IP (z. B. 192.168.178.99)"
               onChange: editHost = value
             }
             Input {

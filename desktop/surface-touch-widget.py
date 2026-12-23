@@ -420,13 +420,13 @@ class SurfaceWidgetApp(tk.Tk):
         marvell_cmd = (
             "printf 'options mwifiex disable_auto_ds=1\\noptions btusb enable_autosuspend=n\\n' > /etc/modprobe.d/surface-marvell.conf && "
             "printf '[device]\\nwifi.scan-rand-mac-address=no\\n' > /etc/NetworkManager/conf.d/90-surface-marvell.conf && "
-            "printf '#!/bin/sh\\nif [ \"$1\" = \"post\" ]; then\\n  iw dev wlp1s0 set power_save off 2>/dev/null || true\\n  modprobe -r btusb 2>/dev/null || true\\n  modprobe btusb 2>/dev/null || true\\n  systemctl restart bluetooth 2>/dev/null || true\\n  for u in $(systemctl list-units --type=service --all --no-legend \"iptsd*\" | awk \"{print \\$1}\"); do systemctl restart \"$u\" 2>/dev/null || true; done\\nfi\\n' > /usr/lib/systemd/system-sleep/surface-resume.sh && "
+            "printf '#!/bin/sh\\nif [ \"$1\" = \"post\" ]; then\\n  iw dev wlp1s0 set power_save off 2>/dev/null || true\\n  rfkill block bluetooth 2>/dev/null || true; sleep 1; rfkill unblock bluetooth 2>/dev/null || true\\n  systemctl restart bluetooth 2>/dev/null || true\\n  for u in $(systemctl list-units --type=service --all --no-legend \"iptsd*\" | awk \"{print \\$1}\"); do systemctl restart \"$u\" 2>/dev/null || true; done\\nfi\\n' > /usr/lib/systemd/system-sleep/surface-resume.sh && "
             "chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh && "
             "iw dev wlp1s0 set power_save off 2>/dev/null || true"
         )
         self._btn(nrow1, "Marvell & Wake-Fix", lambda: self.run_admin(marvell_cmd, "Marvell WLAN/BT & Standby-Fix installiert!"), bg="#15803D").pack(side="left", fill="x", expand=True, padx=(0, 4))
         self._btn(nrow1, "Bluetooth Reset", lambda: self.run_admin(
-            "modprobe -r btusb 2>/dev/null || true; modprobe btusb && systemctl restart bluetooth && bluetoothctl power on",
+            "rfkill block bluetooth 2>/dev/null || true; sleep 1; rfkill unblock bluetooth 2>/dev/null || true && systemctl restart bluetooth && bluetoothctl power on",
             "Bluetooth neu gestartet!"
         ), bg="#0C4A6E").pack(side="left", fill="x", expand=True, padx=(4, 0))
 
