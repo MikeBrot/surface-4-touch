@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
+import de.mikebrot.surface4touch.model.DiscoveredHost
 import de.mikebrot.surface4touch.model.MonitorStatus
 import de.mikebrot.surface4touch.model.TouchSettings
 import java.util.Locale
@@ -42,6 +43,7 @@ fun StatusTab(
     diag: DiagData,
     touch: TouchSettings,
     statusMsg: String,
+    discoveredHosts: List<DiscoveredHost>,
     chargeLimit: Int,
     chargeAlertOn: Boolean,
     cpuMaxPct: Int,
@@ -70,6 +72,7 @@ fun StatusTab(
     onSetBootDefault: () -> Unit,
     onRebootSurface: () -> Unit,
     onSwitchWifi: () -> Unit,
+    onSelectDiscoveredHost: (DiscoveredHost) -> Unit,
     onScanUsbTether: () -> Unit,
     onSwitchAdbCable: () -> Unit,
     onToggleAutoCable: () -> Unit,
@@ -445,6 +448,24 @@ fun StatusTab(
                     modifier = Modifier.weight(1f),
                     onClick = onSwitchAdbCable
                 )
+            }
+            if (discoveredHosts.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text("GEFUNDENE GERÄTE IM WLAN (TIPPEN ZUM VERBINDEN)", fontSize = 11.sp, color = SurfaceColors.Muted)
+                Spacer(Modifier.height(4.dp))
+                discoveredHosts.forEach { dh ->
+                    val prefix = when (dh.kind) {
+                        "surface" -> "● Surface"
+                        "omarchy" -> "● Omarchy"
+                        else -> "○ Linux SSH"
+                    }
+                    ActionBtn(
+                        text = "$prefix: ${dh.name} (${dh.ip})",
+                        color = if (config.host == dh.ip) SurfaceColors.Green else if (dh.kind == "surface" || dh.kind == "omarchy") SurfaceColors.Accent else SurfaceColors.Muted,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        onClick = { onSelectDiscoveredHost(dh) }
+                    )
+                }
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

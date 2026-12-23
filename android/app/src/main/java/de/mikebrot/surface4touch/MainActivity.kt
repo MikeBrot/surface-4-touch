@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
+import de.mikebrot.surface4touch.model.DiscoveredHost
 import de.mikebrot.surface4touch.model.MonitorStatus
 import de.mikebrot.surface4touch.model.OmarchyMenuResult
 import de.mikebrot.surface4touch.model.RemoteFileEntry
@@ -111,6 +112,7 @@ private fun SurfaceTouchApp() {
 
     var status by remember { mutableStateOf(MonitorStatus()) }
     var diag by remember { mutableStateOf(DiagData()) }
+    var discoveredHosts by remember { mutableStateOf<List<DiscoveredHost>>(emptyList()) }
     var statusMsg by remember { mutableStateOf("Bereit — unter Verbindung SSH-Login eintragen") }
 
     var chargeLimit by remember { mutableIntStateOf(prefs.getInt("chargeLimit", 80)) }
@@ -377,6 +379,7 @@ private fun SurfaceTouchApp() {
                     diag = diag,
                     touch = touch,
                     statusMsg = statusMsg,
+                    discoveredHosts = discoveredHosts,
                     chargeLimit = chargeLimit,
                     chargeAlertOn = chargeAlertOn,
                     cpuMaxPct = cpuMaxPct,
@@ -534,24 +537,43 @@ private fun SurfaceTouchApp() {
                     },
                     onSwitchWifi = {
                         scope.launch {
-                            statusMsg = "Suche Surface im WLAN..."
-                            val found = ssh.findWifiSurfaceHost(config.wifiHost, config.monitorPort)
-                            if (found != null) {
-                                val updated = config.copy(host = found, wifiHost = found, sshPort = 22, connMode = "WLAN")
+                            statusMsg = "Suche Surface & Omarchy Linux im WLAN..."
+                            val hosts = ssh.scanWifiHosts(config.wifiHost, config.monitorPort)
+                            discoveredHosts = hosts
+                            val best = hosts.firstOrNull()
+                            if (best != null) {
+                                val updated = config.copy(host = best.ip, wifiHost = best.ip, sshPort = 22, connMode = "WLAN")
                                 config = updated
                                 saveConfig(prefs, updated)
                                 ssh.disconnect()
-                                statusMsg = "Surface im WLAN gefunden: $found"
+                                val kindTxt = when (best.kind) {
+                                    "surface" -> "Surface"
+                                    "omarchy" -> "Omarchy Linux"
+                                    else -> "Linux SSH"
+                                }
+                                statusMsg = if (hosts.size > 1) {
+                                    "${hosts.size} Geräte im WLAN gefunden — verbunden mit $kindTxt (${best.ip})"
+                                } else {
+                                    "$kindTxt im WLAN gefunden: ${best.name} (${best.ip})"
+                                }
                                 refreshAll()
                             } else {
                                 val updated = config.copy(host = config.wifiHost, sshPort = 22, connMode = "WLAN")
                                 config = updated
                                 saveConfig(prefs, updated)
                                 ssh.disconnect()
-                                statusMsg = "Surface im WLAN nicht gefunden (nutze ${updated.host})"
+                                statusMsg = "Kein Surface/Omarchy im WLAN gefunden (nutze ${updated.host})"
                                 refreshAll()
                             }
                         }
+                    },
+                    onSelectDiscoveredHost = { dh ->
+                        val updated = config.copy(host = dh.ip, wifiHost = dh.ip, sshPort = 22, connMode = "WLAN")
+                        config = updated
+                        saveConfig(prefs, updated)
+                        ssh.disconnect()
+                        statusMsg = "Verbunden mit ${dh.name} (${dh.ip})"
+                        refreshAll()
                     },
                     onScanUsbTether = {
                         scope.launch {

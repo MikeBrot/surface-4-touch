@@ -6,6 +6,7 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
+import de.mikebrot.surface4touch.model.DiscoveredHost
 import de.mikebrot.surface4touch.model.MonitorStatus
 import de.mikebrot.surface4touch.model.OmarchyMenuItem
 import de.mikebrot.surface4touch.model.OmarchyMenuResult
@@ -26,7 +27,10 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Socket
 import java.net.URL
 import java.security.Security
 import java.util.Properties
@@ -597,12 +601,52 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
         return exec(cfg, cmd, timeoutMs = 12000)
     }
 
-    suspend fun findWifiSurfaceHost(preferredHost: String, monitorPort: Int = 8799): String? = withContext(Dispatchers.IO) {
-        if (preferredHost.isNotBlank() && preferredHost != "127.0.0.1") {
-            if (probeMonitorEndpoint(preferredHost, monitorPort, 800)) {
-                return@withContext preferredHost
+    private fun probeMonitorInfo(ip: String, monitorPort: Int, timeoutMs: Int): DiscoveredHost? {
+        return try {
+            val conn = (URL("http://$ip:$monitorPort/status").openConnection() as HttpURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                requestMethod = "GET"
             }
+            val found = if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val j = JSONObject(body)
+                if (j.optBoolean("online", false)) {
+                    val hn = j.optString("hostname", ip).ifBlank { ip }
+                    DiscoveredHost(ip = ip, name = hn, kind = "surface")
+                } else null
+            } else null
+            conn.disconnect()
+            found
+        } catch (_: Exception) {
+            null
         }
+    }
+
+    private fun probeSshHost(ip: String, timeoutMs: Int = 420): DiscoveredHost? {
+        val sock = Socket()
+        return try {
+            sock.connect(InetSocketAddress(ip, 22), timeoutMs)
+            sock.soTimeout = timeoutMs
+            val buf = ByteArray(128)
+            val n = try { sock.getInputStream().read(buf) } catch (_: Exception) { 0 }
+            val banner = if (n > 0) String(buf, 0, n, Charsets.UTF_8).trim() else ""
+            if (!banner.startsWith("SSH-")) return null
+            val hn = try {
+                val h = InetAddress.getByName(ip).canonicalHostName
+                if (h != ip) h else ip
+            } catch (_: Exception) { ip }
+            val low = "$hn $banner".lowercase()
+            val kind = if (low.contains("omarchy") || low.contains("surface") || low.contains("arch")) "omarchy" else "ssh"
+            DiscoveredHost(ip = ip, name = hn, kind = kind)
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { sock.close() } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun scanWifiHosts(preferredHost: String, monitorPort: Int = 8799): List<DiscoveredHost> = withContext(Dispatchers.IO) {
         val prefixes = mutableListOf<String>()
         var myIp = ""
         try {
@@ -632,22 +676,39 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
         } catch (_: Exception) {
         }
 
-        val sem = Semaphore(48)
-        for (prefix in prefixes.distinct()) {
-            val found = coroutineScope {
-                (1..254).map { last ->
-                    val cand = "$prefix.$last"
-                    async(Dispatchers.IO) {
-                        if (cand == myIp) null
-                        else sem.withPermit {
-                            if (probeMonitorEndpoint(cand, monitorPort, 380)) cand else null
-                        }
-                    }
-                }.awaitAll().firstOrNull { it != null }
-            }
-            if (found != null) return@withContext found
+        val targets = linkedSetOf<String>()
+        if (preferredHost.isNotBlank() && preferredHost != "127.0.0.1") {
+            targets.add(preferredHost)
         }
-        null
+        for (prefix in prefixes.distinct()) {
+            for (last in 1..254) {
+                val cand = "$prefix.$last"
+                if (cand != myIp) targets.add(cand)
+            }
+        }
+
+        val sem = Semaphore(56)
+        val results = coroutineScope {
+            targets.map { cand ->
+                async(Dispatchers.IO) {
+                    sem.withPermit {
+                        probeMonitorInfo(cand, monitorPort, 380) ?: probeSshHost(cand, 380)
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+
+        results.sortedWith(
+            compareBy<DiscoveredHost>(
+                { when (it.kind) { "surface" -> 0; "omarchy" -> 1; else -> 2 } },
+                { it.ip != preferredHost },
+                { it.ip }
+            )
+        ).take(12)
+    }
+
+    suspend fun findWifiSurfaceHost(preferredHost: String, monitorPort: Int = 8799): String? {
+        return scanWifiHosts(preferredHost, monitorPort).firstOrNull()?.ip
     }
 
     suspend fun findUsbTetherHost(monitorPort: Int = 8799): String? = withContext(Dispatchers.IO) {

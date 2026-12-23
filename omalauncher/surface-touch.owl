@@ -85,14 +85,14 @@ widget "Surface Touch" {
         host = res
         wifiHost = res
         connMode = "WLAN"
-        msg = "Surface im WLAN gefunden: ${res}"
+        msg = "Im WLAN gefunden & verbunden: ${res}"
         refresh()
       } else if res == "NO_WIFI" {
         msg = "Kein WLAN aktiv — bitte WLAN einschalten"
       } else {
         host = wifiHost
         connMode = "WLAN"
-        msg = "Surface im WLAN nicht gefunden (nutze ${wifiHost})"
+        msg = "Kein Surface/Omarchy im WLAN gefunden (nutze ${wifiHost})"
         refresh()
       }
     }
@@ -156,6 +156,7 @@ widget "Surface Touch" {
   source surfFiles = cmd("/usr/local/bin/surface-ls ${sh(sshUser)} ${sh(host)} ${sh(remoteDir)}") json every 15s
   source omaMenu = cmd("/usr/local/bin/surface-omarchy-menu list ${sh(sshUser)} ${sh(host)} ${sh(menuParent)} ${sh(menuQuery)}") json every 30s
   source diag = cmd("/usr/local/bin/surface-diag ${sh(sshUser)} ${sh(host)}") json every 10s
+  source wifiFound = cmd("cat /tmp/surface-wifi-hosts.json 2>/dev/null || echo '{\"hosts\":[]}'") json every 60s
 
   let online = st != null && st.online == true
   let touchOk = online && st.touchOk == true
@@ -179,6 +180,7 @@ widget "Surface Touch" {
   let autoCoolInstalled = diagOk && diag.autoCoolInstalled == true
   let autoGovInstalled = diagOk && diag.autoGovInstalled == true
   let sshPort = host == "127.0.0.1" ? "2222" : "22"
+  let wifiHosts = (wifiFound != null && wifiFound.hosts != null) ? wifiFound.hosts : []
   let adbBridgeInstalled = diagOk && diag.adbBridge == true
   let btAudioInstalled = diagOk && diag.btAudioFix == true
   let batPct = diagOk ? (diag.batPct ?? 0) : 0
@@ -2193,7 +2195,7 @@ widget "Surface Touch" {
               color: connMode == "WLAN" ? green : accent
               weight: 1
               onTap: {
-                msg = "Suche Surface im WLAN..."
+                msg = "Suche Surface & Omarchy Linux im WLAN..."
                 wifiScanOut = run("/usr/local/bin/surface-find-wifi ${sh(wifiHost)}")
               }
             }
@@ -2213,6 +2215,28 @@ widget "Surface Touch" {
               onTap: {
                 msg = "Prüfe ADB-Kabel-Tunnel (127.0.0.1)..."
                 adbScanOut = run("/usr/local/bin/surface-adb-ctl probe")
+              }
+            }
+          }
+
+          if len(wifiHosts) > 0 {
+            Column {
+              fill: width
+              gap: 4
+              Text { text: "GEFUNDENE GERÄTE IM WLAN (TIPPEN ZUM VERBINDEN)"; style: small; color: muted }
+              for wh in wifiHosts {
+                Button {
+                  fill: width
+                  text: "${wh.kind == "surface" ? "● Surface" : (wh.kind == "omarchy" ? "● Omarchy" : "○ Linux SSH")}: ${wh.name} (${wh.ip})"
+                  color: host == wh.ip ? green : (wh.kind == "surface" ? accent : muted)
+                  onTap: {
+                    host = wh.ip
+                    wifiHost = wh.ip
+                    connMode = "WLAN"
+                    msg = "Verbunden mit ${wh.name} (${wh.ip})"
+                    refresh()
+                  }
+                }
               }
             }
           }

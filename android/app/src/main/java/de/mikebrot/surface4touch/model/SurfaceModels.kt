@@ -104,3 +104,9 @@ data class RemoteFilesResult(
     val items: List<RemoteFileEntry> = emptyList(),
     val error: String = ""
 )
+
+data class DiscoveredHost(
+    val ip: String,
+    val name: String,
+    val kind: String // "surface", "omarchy", "ssh"
+)

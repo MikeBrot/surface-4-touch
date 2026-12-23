@@ -26,7 +26,7 @@ Danach einmal neu starten – der `linux-surface` Kernel bootet automatisch (der
 
 ### 2. Auf dem Smartphone – Eigenständige Android-APK (ohne Omalauncher)
 
-Die fertig signierte Android-App **`Surface4Touch-v1.5.0.apk`** steht direkt unter **[GitHub Releases](https://github.com/MikeBrot/surface-4-touch/releases)** zum Download bereit (automatisch gebaut aus `android/` per GitHub Actions). Nach der Installation im Tab **Status → Verbindung** einfach **WLAN Suchen**, **USB-Tether** oder **ADB-Kabel** nutzen (mit automatischer Erkennung beim Anstecken eines USB-Kabels sowie integriertem ADB Pair/Connect) und unter **SSH / Login ändern** Benutzername und Passwort oder SSH-Schlüssel eintragen.
+Die fertig signierte Android-App **`Surface4Touch-v1.6.0.apk`** steht direkt unter **[GitHub Releases](https://github.com/MikeBrot/surface-4-touch/releases)** zum Download bereit (automatisch gebaut aus `android/` per GitHub Actions). Nach der Installation im Tab **Status → Verbindung** einfach **WLAN Suchen** (findet sowohl Surface-Monitor auf Port 8799 als auch frische Omarchy/Linux SSH-Geräte auf Port 22), **USB-Tether** oder **ADB-Kabel** nutzen (mit automatischer Erkennung beim Anstecken eines USB-Kabels sowie integriertem ADB Pair/Connect) und unter **SSH / Login ändern** Benutzername und Passwort oder SSH-Schlüssel eintragen.
 
 ### 3. Auf dem Smartphone (Omalauncher-Widget)
 

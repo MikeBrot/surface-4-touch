@@ -63,8 +63,10 @@ Der Hauptbereich für Diagnose, Steuerung und Wartung:
   - Knöpfe für **USB-Geräte**, **USB auswerfen**, **Marvell & Wake-Fix**, **Bluetooth Reset**, **BT-Audio Anti-Stottern**, **WLAN PowerSave aus** und **Ruhezustand (Hibernate)**.
 - **Surface Fernsteuerung (SSH):**
   - **Touch reparieren**, **iptsd Neustart**, **Boot: Surface** (Limine-Standard), **Surface Shell** und **Neustart**.
-- **Verbindung (WLAN / USB-Tethering):**
-  - Wechselt direkt zwischen **WLAN** und **USB-Tethering**. Für USB-Tethering einfach das Handy per USB-Kabel verbinden, am Handy USB-Tethering aktivieren und auf **USB-Tethering** tippen – die IP des Surface wird automatisch gesucht.
+- **Verbindung (WLAN-Suche, USB-Tethering & ADB-Kabel):**
+  - **WLAN Suchen:** Scannt das lokale WLAN automatisch nach dem Surface-Monitor (Port 8799) **und** nach offenen Omarchy-/Linux-SSH-Geräten (Port 22), zeigt alle gefundenen Geräte als Auswahlliste und verbindet sich direkt mit dem besten Treffer.
+  - **USB-Tether:** Verbindet per USB-Kabel über das Handy-USB-Tethering (inkl. Schnellknopf für die Android-Tethering-Einstellungen).
+  - **ADB-Kabel & Auto bei Kabel:** Nutzt den automatischen `surface-adb-bridge` Tunnel auf dem Surface (`127.0.0.1:2222` / `8799`), erkennt ein eingestecktes USB-Kabel automatisch und bietet zusätzlich **ADB Pair** (IP:Port + 6-stelliger Code) und **ADB Connect** für WLAN-Debugging.
 
 ### Reiter 2: Supermenü
 - Öffnet und spiegelt das originale deutsche **Omarchy `Super+Space` Menü** direkt auf dem Handy.
