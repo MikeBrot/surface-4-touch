@@ -80,6 +80,21 @@ def collect_status():
     wifi_ps_out, _ = run_out(["iw", "dev", "wlp1s0", "get", "power_save"])
     wifi_ps_on = "on" in wifi_ps_out.lower()
 
+    def rd(path, default=""):
+        try:
+            return open(path).read().strip() if os.path.exists(path) else default
+        except Exception:
+            return default
+
+    bat_pct = int(rd("/sys/class/power_supply/BAT1/capacity", "0") or 0)
+    bat_status = rd("/sys/class/power_supply/BAT1/status", "Unknown")
+    ac_online = rd("/sys/class/power_supply/ADP1/online", "0") == "1"
+    power_w = round(int(rd("/sys/class/power_supply/BAT1/power_now", "0") or 0) / 1000000.0, 1)
+    ef = int(rd("/sys/class/power_supply/BAT1/energy_full", "0") or 0)
+    ed = int(rd("/sys/class/power_supply/BAT1/energy_full_design", "1") or 1)
+    bat_health = round(ef * 100 / ed) if ed > 0 else 0
+    bat_cycles = int(rd("/sys/class/power_supply/BAT1/cycle_count", "0") or 0)
+
     issues = []
     if not is_surface:
         issues.append("Falscher Kernel aktiv — in linux-surface neu starten")
@@ -99,6 +114,8 @@ def collect_status():
         issues.append("Standby Wake-Fix fehlt noch")
     if wifi_ps_on:
         issues.append("WLAN-Stromsparmodus ist aktiv")
+    if not ac_online and 0 < bat_pct <= 20:
+        issues.append(f"Akku niedrig ({bat_pct}%) — bitte laden")
 
     return {
         "kernel": kernel,
@@ -113,6 +130,12 @@ def collect_status():
         "bt_ok": bt_ok,
         "marvell_ok": marvell_ok,
         "wake_ok": wake_ok,
+        "bat_pct": bat_pct,
+        "bat_status": bat_status,
+        "ac_online": ac_online,
+        "power_w": power_w,
+        "bat_health": bat_health,
+        "bat_cycles": bat_cycles,
         "issues": issues,
     }
 
@@ -135,6 +158,8 @@ class SurfaceWidgetApp(tk.Tk):
         self.var_stylus_lock = tk.BooleanVar(value=True)
         self.var_touch = tk.BooleanVar(value=True)
         self.var_stylus = tk.BooleanVar(value=True)
+        self.var_charge_limit = tk.IntVar(value=80)
+        self.var_charge_alert = tk.BooleanVar(value=True)
         self.var_msg = tk.StringVar(value="Bereit")
 
         self._style()
@@ -208,6 +233,24 @@ class SurfaceWidgetApp(tk.Tk):
         self.lbl_issues_hdr.pack(fill="x")
         self.lbl_issues = tk.Label(self.card_issues, text="Prüfe...", bg=CARD, fg=FG, font=("Sans", 9), justify="left", anchor="w", wraplength=400)
         self.lbl_issues.pack(fill="x", pady=(4, 0))
+
+        # 1b. Battery & Charging Control
+        self.card_bat = self._card(self.scroll_frame)
+        brow = tk.Frame(self.card_bat, bg=CARD)
+        brow.pack(fill="x")
+        tk.Label(brow, text="AKKU & LADEKONTROLLE", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold")).pack(side="left")
+        self.lbl_bat_top = tk.Label(brow, text="...", bg=CARD, fg=GREEN, font=("Sans", 10, "bold"))
+        self.lbl_bat_top.pack(side="right")
+        self.pb_bat = ttk.Progressbar(self.card_bat, maximum=100, value=0)
+        self.pb_bat.pack(fill="x", pady=(6, 4))
+        self.lbl_bat_info = tk.Label(self.card_bat, text="Lade Akkudaten...", bg=CARD, fg=MUTED, font=("Sans", 9), anchor="w")
+        self.lbl_bat_info.pack(fill="x")
+        self._slider(self.card_bat, "Ladelimit-Warnung", self.var_charge_limit, 50, 100, lambda v: f"{v}%")
+        tk.Checkbutton(
+            self.card_bat, text="Warnung aktivieren, wenn Ladelimit am Netzteil erreicht ist",
+            variable=self.var_charge_alert, bg=CARD, fg=FG, selectcolor="#0F172A",
+            activebackground=CARD, activeforeground=FG, font=("Sans", 9), anchor="w"
+        ).pack(fill="x", pady=(2, 0))
 
         # 2. Touch Focus & Sliders
         c_touch = self._card(self.scroll_frame)
@@ -385,6 +428,10 @@ class SurfaceWidgetApp(tk.Tk):
 
     def refresh_status(self):
         st = collect_status()
+        lim = self.var_charge_limit.get()
+        limit_hit = self.var_charge_alert.get() and st["ac_online"] and st["bat_pct"] >= lim
+        if limit_hit:
+            st["issues"].append(f"Ladelimit erreicht ({st['bat_pct']}% / Limit {lim}%) — Netzteil abziehen")
         n_iss = len(st["issues"])
         if st["touch_ok"] and n_iss == 0:
             self.lbl_badge.config(text="ALLES OK", fg=GREEN)
@@ -394,7 +441,18 @@ class SurfaceWidgetApp(tk.Tk):
             self.lbl_badge.config(text="PRÜFEN", fg=RED)
 
         turbo_txt = "Turbo AN" if st["turbo_on"] else "Turbo AUS"
-        self.lbl_sub.config(text=f"{st['kernel']} · CPU {st['temp_c']} °C · {st['profile']} ({turbo_txt})")
+        ac_txt = "Netzteil" if st["ac_online"] else "Akku"
+        self.lbl_sub.config(text=f"{st['kernel']} · {st['temp_c']} °C · {st['bat_pct']}% ({ac_txt}) · {st['profile']} ({turbo_txt})")
+
+        self.pb_bat["value"] = st["bat_pct"]
+        self.lbl_bat_top.config(
+            text=f"{st['bat_pct']}% · {ac_txt}",
+            fg=RED if (not st["ac_online"] and st["bat_pct"] <= 20) else (YELLOW if limit_hit else GREEN)
+        )
+        self.lbl_bat_info.config(
+            text=f"Status: {st['bat_status']} · {st['power_w']} W · Gesundheit: {st['bat_health']}% · {st['bat_cycles']} Zyklen"
+        )
+        self.card_bat.config(highlightbackground=YELLOW if limit_hit else BORDER)
 
         if n_iss > 0:
             self.card_issues.config(highlightbackground=YELLOW)

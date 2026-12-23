@@ -31,8 +31,13 @@ widget "Surface Touch" {
   state stylusEnabled = true persist
   state touchEnabled = true persist
 
+  // Ladekontrolle (persisted)
+  state chargeLimit = 80 persist
+  state chargeAlertOn = true persist
+  state alertedLimit = false
+
   source st = cmd("curl -sf --max-time 2 http://${sh(host)}:${sh(port)}/status 2>/dev/null || echo '{\"online\":false}'") json every 5s
-  source diag = cmd("ssh -i /root/.ssh/surface_ed25519 -o BatchMode=yes -o ConnectTimeout=2 ${sh(sshUser)}@${sh(host)} \"python3 -c 'import json,os,subprocess; run=lambda c: subprocess.run(c,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=2).stdout.strip(); t=0; p=\\\"/sys/class/thermal/thermal_zone5/temp\\\"; t=int(open(p).read().strip())//1000 if os.path.exists(p) else 0; nt=open(\\\"/sys/devices/system/cpu/intel_pstate/no_turbo\\\").read().strip() if os.path.exists(\\\"/sys/devices/system/cpu/intel_pstate/no_turbo\\\") else \\\"0\\\"; print(json.dumps({\\\"ok\\\":True,\\\"tempC\\\":t,\\\"turboOn\\\":nt==\\\"0\\\",\\\"profile\\\":run([\\\"powerprofilesctl\\\",\\\"get\\\"]),\\\"thermald\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"thermald\\\"])==\\\"active\\\",\\\"bt\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"bluetooth\\\"])==\\\"active\\\",\\\"marvellFix\\\":os.path.exists(\\\"/etc/modprobe.d/surface-marvell.conf\\\"),\\\"wakeHook\\\":os.path.exists(\\\"/usr/lib/systemd/system-sleep/surface-resume.sh\\\"),\\\"wifiPs\\\":\\\"on\\\" in run([\\\"iw\\\",\\\"dev\\\",\\\"wlp1s0\\\",\\\"get\\\",\\\"power_save\\\"])}))'\" 2>/dev/null || echo '{\"ok\":false}'") json every 10s
+  source diag = cmd("ssh -i /root/.ssh/surface_ed25519 -o BatchMode=yes -o ConnectTimeout=2 ${sh(sshUser)}@${sh(host)} \"python3 -c 'import json,os,subprocess; run=lambda c: subprocess.run(c,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=2).stdout.strip(); rd=lambda p,d=\\\"\\\": open(p).read().strip() if os.path.exists(p) else d; t=int(rd(\\\"/sys/class/thermal/thermal_zone5/temp\\\",\\\"0\\\"))//1000; nt=rd(\\\"/sys/devices/system/cpu/intel_pstate/no_turbo\\\",\\\"0\\\"); cap=int(rd(\\\"/sys/class/power_supply/BAT1/capacity\\\",\\\"0\\\")); bst=rd(\\\"/sys/class/power_supply/BAT1/status\\\",\\\"Unknown\\\"); ac=rd(\\\"/sys/class/power_supply/ADP1/online\\\",\\\"0\\\")==\\\"1\\\"; pw=round(int(rd(\\\"/sys/class/power_supply/BAT1/power_now\\\",\\\"0\\\"))/1000000,1); ef=int(rd(\\\"/sys/class/power_supply/BAT1/energy_full\\\",\\\"0\\\")); ed=int(rd(\\\"/sys/class/power_supply/BAT1/energy_full_design\\\",\\\"1\\\")); cyc=int(rd(\\\"/sys/class/power_supply/BAT1/cycle_count\\\",\\\"0\\\")); hp=round(ef*100/ed) if ed>0 else 0; print(json.dumps({\\\"ok\\\":True,\\\"tempC\\\":t,\\\"turboOn\\\":nt==\\\"0\\\",\\\"profile\\\":run([\\\"powerprofilesctl\\\",\\\"get\\\"]),\\\"thermald\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"thermald\\\"])==\\\"active\\\",\\\"bt\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"bluetooth\\\"])==\\\"active\\\",\\\"marvellFix\\\":os.path.exists(\\\"/etc/modprobe.d/surface-marvell.conf\\\"),\\\"wakeHook\\\":os.path.exists(\\\"/usr/lib/systemd/system-sleep/surface-resume.sh\\\"),\\\"wifiPs\\\":\\\"on\\\" in run([\\\"iw\\\",\\\"dev\\\",\\\"wlp1s0\\\",\\\"get\\\",\\\"power_save\\\"]),\\\"batPct\\\":cap,\\\"batStatus\\\":bst,\\\"acOnline\\\":ac,\\\"powerW\\\":pw,\\\"batHealth\\\":hp,\\\"batCycles\\\":cyc}))'\" 2>/dev/null || echo '{\"ok\":false}'") json every 10s
 
   let online = st != null && st.online == true
   let touchOk = online && st.touchOk == true
@@ -49,11 +54,27 @@ widget "Surface Touch" {
   let marvellMissing = diagOk && diag.marvellFix != true
   let wakeMissing = diagOk && diag.wakeHook != true
   let wifiPsOn = diagOk && diag.wifiPs == true
-  let issueCount = (online ? 0 : 1) + (online && !surfaceKernel ? 1 : 0) + (online && !iptsdOk ? 1 : 0) + (online && !touchFound ? 1 : 0) + (tempHigh ? 1 : 0) + (btBad ? 1 : 0) + (thermaldBad ? 1 : 0) + (marvellMissing ? 1 : 0) + (wakeMissing ? 1 : 0) + (wifiPsOn ? 1 : 0)
+  let batPct = diagOk ? (diag.batPct ?? 0) : 0
+  let acOnline = diagOk && diag.acOnline == true
+  let batStatus = diagOk ? (diag.batStatus ?? "Unknown") : "Unknown"
+  let powerW = diagOk ? (diag.powerW ?? 0) : 0
+  let batHealth = diagOk ? (diag.batHealth ?? 0) : 0
+  let batCycles = diagOk ? (diag.batCycles ?? 0) : 0
+  let batLimitReached = diagOk && chargeAlertOn && acOnline && batPct >= int(chargeLimit)
+  let batLow = diagOk && !acOnline && batPct > 0 && batPct <= 20
+  let issueCount = (online ? 0 : 1) + (online && !surfaceKernel ? 1 : 0) + (online && !iptsdOk ? 1 : 0) + (online && !touchFound ? 1 : 0) + (tempHigh ? 1 : 0) + (btBad ? 1 : 0) + (thermaldBad ? 1 : 0) + (marvellMissing ? 1 : 0) + (wakeMissing ? 1 : 0) + (wifiPsOn ? 1 : 0) + (batLimitReached ? 1 : 0) + (batLow ? 1 : 0)
   let hasIssues = issueCount > 0
   let overshootStr = fixed(overshootTenths / 10, 1)
   let stabStr = fixed(stabHundredths / 100, 2)
   let sizeMaxStr = fixed(sizeMaxTenths / 10, 1)
+
+  when batLimitReached && !alertedLimit {
+    alertedLimit = true
+    notify("Surface Pro 4 Akku", "Ladelimit von ${int(chargeLimit)}% erreicht (${batPct}%) — Netzteil kann ab")
+  }
+  when !batLimitReached && alertedLimit {
+    alertedLimit = false
+  }
 
   onTap: screen()
 
@@ -88,10 +109,10 @@ widget "Surface Touch" {
       }
       Text {
         text: diagOk
-          ? "${tempC} °C"
+          ? "${tempC}°C · ${batPct}%"
           : (online ? (iptsdOk ? "iptsd aktiv" : "iptsd aus") : "offline")
         style: small
-        color: tempHigh ? yellow : foreground
+        color: (tempHigh || batLow) ? yellow : foreground
         maxLines: 1
       }
     }
@@ -195,6 +216,12 @@ widget "Surface Touch" {
           if wifiPsOn {
             Text { text: "• WLAN-Stromsparmodus ist an (kann Abbrüche verursachen)"; style: small; color: yellow }
           }
+          if batLimitReached {
+            Text { text: "• Ladelimit erreicht (${batPct}% / Limit ${int(chargeLimit)}%) — Netzteil abziehen"; style: small; color: yellow }
+          }
+          if batLow {
+            Text { text: "• Akku niedrig (${batPct}%) — bitte laden"; style: small; color: red }
+          }
           if !hasIssues {
             Text {
               text: diagOk
@@ -202,6 +229,93 @@ widget "Surface Touch" {
                 : "• Touch, Kernel und Dienst laufen einwandfrei"
               style: small
               color: green
+            }
+          }
+        }
+      }
+
+      // Akku & Ladekontrolle
+      Box {
+        fill: width
+        background: alpha(surface, 0.75)
+        border: 1
+        borderColor: batLimitReached ? yellow : (batLow ? red : border)
+        radius: 14
+        padding: 14
+
+        Column {
+          gap: 8
+          Row {
+            fill: width
+            justify: spaceBetween
+            align: center
+            Text { text: "AKKU & LADEKONTROLLE"; style: label; color: accent; bold: true }
+            Text {
+              text: diagOk ? "${batPct}% · ${acOnline ? "Netzteil" : "Akku"}" : "—"
+              style: label
+              bold: true
+              color: batLow ? red : (batLimitReached ? yellow : green)
+            }
+          }
+
+          Progress {
+            value: batPct
+            max: 100
+            color: batLow ? red : (batLimitReached ? yellow : green)
+          }
+
+          Row {
+            fill: width
+            justify: spaceBetween
+            Text { text: "Status / Leistung"; style: small; color: muted }
+            Text {
+              text: diagOk ? "${batStatus} · ${powerW} W" : "—"
+              style: small
+              color: foreground
+            }
+          }
+
+          Row {
+            fill: width
+            justify: spaceBetween
+            Text { text: "Akku-Gesundheit / Zyklen"; style: small; color: muted }
+            Text {
+              text: diagOk ? "${batHealth}% · ${batCycles} Zyklen" : "—"
+              style: small
+              color: batHealth < 70 ? yellow : foreground
+            }
+          }
+
+          Column {
+            fill: width
+            gap: 2
+            Row {
+              fill: width
+              justify: spaceBetween
+              Text { text: "Ladelimit-Warnung"; style: small; color: foreground }
+              Text { text: "${int(chargeLimit)}%"; style: small; color: accent }
+            }
+            Slider {
+              value: chargeLimit
+              min: 50
+              max: 100
+              step: 5
+              live: true
+              color: accent
+              onChange: {
+                chargeLimit = int(value)
+                alertedLimit = false
+              }
+            }
+          }
+
+          Button {
+            fill: width
+            text: chargeAlertOn ? "Lade-Warnung bei ${int(chargeLimit)}%: AN" : "Lade-Warnung: AUS"
+            color: chargeAlertOn ? green : muted
+            onTap: {
+              chargeAlertOn = !chargeAlertOn
+              alertedLimit = false
             }
           }
         }
