@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""
+Surface Pro 4 Touch, CPU & Wireless Control Widget for Omarchy / Arch Linux.
+Clean dark touch-friendly desktop widget with compact & expanded modes.
+"""
+import os
+import platform
+import shlex
+import subprocess
+import threading
+import tkinter as tk
+from tkinter import ttk
+
+BG = "#0F1420"
+CARD = "#171F30"
+BORDER = "#28354D"
+FG = "#EEF4FF"
+MUTED = "#8EA0BF"
+ACCENT = "#38BDF8"
+GREEN = "#22C55E"
+YELLOW = "#F59E0B"
+RED = "#EF4444"
+
+
+def run_out(cmd, timeout=3):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=timeout)
+        return p.stdout.strip(), p.returncode
+    except Exception:
+        return "", 1
+
+
+def read_cpu_temp():
+    for z in sorted(os.listdir("/sys/class/thermal")) if os.path.isdir("/sys/class/thermal") else []:
+        zp = os.path.join("/sys/class/thermal", z)
+        try:
+            t = open(os.path.join(zp, "type")).read().strip()
+            if t == "x86_pkg_temp":
+                return int(open(os.path.join(zp, "temp")).read().strip()) // 1000
+        except Exception:
+            pass
+    return 0
+
+
+def find_touch_devices():
+    devs = []
+    try:
+        with open("/proc/bus/input/devices", "r", errors="ignore") as f:
+            for line in f:
+                if line.startswith("N: Name="):
+                    name = line.split("=", 1)[1].strip().strip('"')
+                    low = name.lower()
+                    if any(k in low for k in ("ipts", "touchscreen", "stylus")):
+                        devs.append(name)
+    except Exception:
+        pass
+    return devs
+
+
+def collect_status():
+    kernel = platform.release()
+    is_surface = "surface" in kernel.lower()
+    iptsd_units, _ = run_out(["systemctl", "list-units", "--type=service", "--state=active", "--no-legend", "iptsd*"])
+    _, pg_rc = run_out(["pgrep", "-x", "iptsd"])
+    iptsd_ok = bool(iptsd_units.strip()) or (pg_rc == 0)
+    devs = find_touch_devices()
+    temp_c = read_cpu_temp()
+    nt_path = "/sys/devices/system/cpu/intel_pstate/no_turbo"
+    turbo_on = True
+    try:
+        if os.path.exists(nt_path):
+            turbo_on = open(nt_path).read().strip() == "0"
+    except Exception:
+        pass
+    profile, _ = run_out(["powerprofilesctl", "get"])
+    thermald_ok = run_out(["systemctl", "is-active", "thermald"])[0] == "active"
+    bt_ok = run_out(["systemctl", "is-active", "bluetooth"])[0] == "active"
+    marvell_ok = os.path.exists("/etc/modprobe.d/surface-marvell.conf")
+    wake_ok = os.path.exists("/usr/lib/systemd/system-sleep/surface-resume.sh")
+    wifi_ps_out, _ = run_out(["iw", "dev", "wlp1s0", "get", "power_save"])
+    wifi_ps_on = "on" in wifi_ps_out.lower()
+
+    issues = []
+    if not is_surface:
+        issues.append("Falscher Kernel aktiv — in linux-surface neu starten")
+    if not iptsd_ok:
+        issues.append("Touch-Dienst iptsd läuft nicht")
+    if not devs:
+        issues.append("Kein IPTS Touchscreen-Gerät erkannt")
+    if temp_c >= 68:
+        issues.append(f"CPU warm ({temp_c} °C) — Kühl-Modus (Turbo aus) testen")
+    if not thermald_ok:
+        issues.append("Überhitzungsschutz thermald läuft nicht")
+    if not bt_ok:
+        issues.append("Bluetooth-Dienst ist aus — Bluetooth Reset nutzen")
+    if not marvell_ok:
+        issues.append("Marvell WLAN/BT-Fix fehlt noch")
+    if not wake_ok:
+        issues.append("Standby Wake-Fix fehlt noch")
+    if wifi_ps_on:
+        issues.append("WLAN-Stromsparmodus ist aktiv")
+
+    return {
+        "kernel": kernel,
+        "is_surface": is_surface,
+        "iptsd_ok": iptsd_ok,
+        "touch_devs": devs,
+        "touch_ok": is_surface and iptsd_ok and len(devs) > 0,
+        "temp_c": temp_c,
+        "turbo_on": turbo_on,
+        "profile": profile or "balanced",
+        "thermald_ok": thermald_ok,
+        "bt_ok": bt_ok,
+        "marvell_ok": marvell_ok,
+        "wake_ok": wake_ok,
+        "issues": issues,
+    }
+
+
+class SurfaceWidgetApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Surface 4 Touch Widget")
+        self.configure(bg=BG)
+        self.compact = False
+        self.geometry("460x780")
+        self.minsize(300, 140)
+
+        self.var_act = tk.IntVar(value=24)
+        self.var_deact = tk.IntVar(value=20)
+        self.var_stab = tk.IntVar(value=4)      # hundredths cm
+        self.var_sizemax = tk.IntVar(value=20)  # tenths cm
+        self.var_overshoot = tk.IntVar(value=5) # tenths cm
+        self.var_palm = tk.BooleanVar(value=True)
+        self.var_stylus_lock = tk.BooleanVar(value=True)
+        self.var_touch = tk.BooleanVar(value=True)
+        self.var_stylus = tk.BooleanVar(value=True)
+        self.var_msg = tk.StringVar(value="Bereit")
+
+        self._style()
+        self._build_ui()
+        self.refresh_status()
+
+    def _style(self):
+        s = ttk.Style(self)
+        try:
+            s.theme_use("clam")
+        except Exception:
+            pass
+        s.configure("TScale", background=CARD, troughcolor="#0B101A", sliderthickness=22)
+
+    def _card(self, parent, border=BORDER):
+        f = tk.Frame(parent, bg=CARD, highlightbackground=border, highlightthickness=1, padx=12, pady=10)
+        f.pack(fill="x", padx=12, pady=6)
+        return f
+
+    def _btn(self, parent, text, cmd, bg="#22304A", fg=FG):
+        b = tk.Button(
+            parent, text=text, command=cmd, bg=bg, fg=fg,
+            activebackground=ACCENT, activeforeground="#081018",
+            relief="flat", bd=0, padx=10, pady=8,
+            font=("Sans", 10, "bold"), cursor="hand2"
+        )
+        return b
+
+    def _build_ui(self):
+        # Top compact header bar
+        hdr = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10)
+        hdr.pack(fill="x", padx=12, pady=(10, 6))
+
+        top_row = tk.Frame(hdr, bg=CARD)
+        top_row.pack(fill="x")
+        self.lbl_title = tk.Label(top_row, text="Surface Pro 4", bg=CARD, fg=FG, font=("Sans", 13, "bold"))
+        self.lbl_title.pack(side="left")
+
+        self.btn_mode = tk.Button(
+            top_row, text="Kompakt", command=self.toggle_compact,
+            bg="#22304A", fg=ACCENT, relief="flat", padx=8, pady=3, font=("Sans", 9, "bold"), cursor="hand2"
+        )
+        self.btn_mode.pack(side="right")
+
+        self.lbl_badge = tk.Label(top_row, text="...", bg=CARD, fg=GREEN, font=("Sans", 11, "bold"), padx=10)
+        self.lbl_badge.pack(side="right")
+
+        self.lbl_sub = tk.Label(hdr, text="Lade Status...", bg=CARD, fg=MUTED, font=("Sans", 9), anchor="w")
+        self.lbl_sub.pack(fill="x", pady=(4, 0))
+
+        self.lbl_msg = tk.Label(hdr, textvariable=self.var_msg, bg=CARD, fg=ACCENT, font=("Sans", 9), anchor="w")
+        self.lbl_msg.pack(fill="x", pady=(2, 0))
+
+        # Scrollable main container (hidden in compact mode)
+        self.body_wrap = tk.Frame(self, bg=BG)
+        self.body_wrap.pack(fill="both", expand=True)
+
+        canvas = tk.Canvas(self.body_wrap, bg=BG, highlightthickness=0)
+        scrollbar = tk.Scrollbar(self.body_wrap, orient="vertical", command=canvas.yview)
+        self.scroll_frame = tk.Frame(canvas, bg=BG)
+        self.scroll_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win_id = canvas.create_window((0, 0), window=self.scroll_frame, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(win_id, width=e.width))
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        # 1. Problems card
+        self.card_issues = self._card(self.scroll_frame, border=YELLOW)
+        self.lbl_issues_hdr = tk.Label(self.card_issues, text="ERKANNTE PROBLEME", bg=CARD, fg=YELLOW, font=("Sans", 9, "bold"), anchor="w")
+        self.lbl_issues_hdr.pack(fill="x")
+        self.lbl_issues = tk.Label(self.card_issues, text="Prüfe...", bg=CARD, fg=FG, font=("Sans", 9), justify="left", anchor="w", wraplength=400)
+        self.lbl_issues.pack(fill="x", pady=(4, 0))
+
+        # 2. Touch Focus & Sliders
+        c_touch = self._card(self.scroll_frame)
+        tk.Label(c_touch, text="TOUCH-FOKUS & EINGABE", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 6))
+
+        prow1 = tk.Frame(c_touch, bg=CARD)
+        prow1.pack(fill="x", pady=2)
+        self._btn(prow1, "Finger (grob)", self.preset_finger, bg="#14532D").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(prow1, "Fokus (präzise)", self.preset_focus, bg="#0C4A6E").pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        prow2 = tk.Frame(c_touch, bg=CARD)
+        prow2.pack(fill="x", pady=(4, 8))
+        self._btn(prow2, "Standard", self.preset_default).pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(prow2, "Sensibel", self.preset_sensitive, bg="#78350F").pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        self._slider(c_touch, "Fokus-Stabilisierung (Anti-Wackel)", self.var_stab, 2, 30, lambda v: f"{v/100:.2f} cm")
+        self._slider(c_touch, "Fingerspitzen-Filter (max. Größe)", self.var_sizemax, 10, 30, lambda v: f"{v/10:.1f} cm")
+        self._slider(c_touch, "Empfindlichkeit (kleiner = sensibler)", self.var_act, 8, 45, lambda v: f"{v}")
+        self._slider(c_touch, "Loslass-Schwelle", self.var_deact, 6, 40, lambda v: f"{v}")
+        self._slider(c_touch, "Rand-Toleranz (Overshoot)", self.var_overshoot, 0, 20, lambda v: f"{v/10:.1f} cm")
+
+        trow = tk.Frame(c_touch, bg=CARD)
+        trow.pack(fill="x", pady=(6, 4))
+        for text, var in [("Handballen", self.var_palm), ("Stift-Sperre", self.var_stylus_lock), ("Touch", self.var_touch), ("Stift", self.var_stylus)]:
+            cb = tk.Checkbutton(
+                trow, text=text, variable=var, bg=CARD, fg=FG, selectcolor="#0F172A",
+                activebackground=CARD, activeforeground=FG, font=("Sans", 9)
+            )
+            cb.pack(side="left", expand=True)
+
+        self._btn(c_touch, "Touch-Einstellungen anwenden", self.apply_touch, bg="#15803D").pack(fill="x", pady=(6, 0))
+
+        # 3. CPU & Cooling
+        c_cpu = self._card(self.scroll_frame)
+        tk.Label(c_cpu, text="PROZESSOR & ÜBERHITZUNGSSCHUTZ", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 6))
+        crow1 = tk.Frame(c_cpu, bg=CARD)
+        crow1.pack(fill="x", pady=2)
+        self._btn(crow1, "Kühl (Turbo aus)", lambda: self.run_admin(
+            "powerprofilesctl set power-saver && echo 1 > /sys/devices/system/cpu/intel_pstate/no_turbo",
+            "Kühl-Modus (Turbo aus) aktiv!"
+        ), bg="#14532D").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(crow1, "Ausgewogen", lambda: self.run_admin(
+            "powerprofilesctl set balanced && echo 0 > /sys/devices/system/cpu/intel_pstate/no_turbo",
+            "Profil Ausgewogen aktiv!"
+        ), bg="#0C4A6E").pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        crow2 = tk.Frame(c_cpu, bg=CARD)
+        crow2.pack(fill="x", pady=(4, 0))
+        self._btn(crow2, "Leistung", lambda: self.run_admin(
+            "powerprofilesctl set performance && echo 0 > /sys/devices/system/cpu/intel_pstate/no_turbo",
+            "Profil Leistung aktiv!"
+        ), bg="#7F1D1D").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(crow2, "Ruhezustand", lambda: self.run_admin(
+            "systemctl hibernate",
+            "Starte Ruhezustand..."
+        )).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        # 4. WLAN, Bluetooth & Standby
+        c_net = self._card(self.scroll_frame)
+        tk.Label(c_net, text="WLAN, BLUETOOTH & STANDBY", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 6))
+        nrow1 = tk.Frame(c_net, bg=CARD)
+        nrow1.pack(fill="x", pady=2)
+        marvell_cmd = (
+            "printf 'options mwifiex disable_auto_ds=1\\noptions btusb enable_autosuspend=n\\n' > /etc/modprobe.d/surface-marvell.conf && "
+            "printf '[device]\\nwifi.scan-rand-mac-address=no\\n' > /etc/NetworkManager/conf.d/90-surface-marvell.conf && "
+            "printf '#!/bin/sh\\nif [ \"$1\" = \"post\" ]; then\\n  iw dev wlp1s0 set power_save off 2>/dev/null || true\\n  modprobe -r btusb 2>/dev/null || true\\n  modprobe btusb 2>/dev/null || true\\n  systemctl restart bluetooth 2>/dev/null || true\\n  for u in $(systemctl list-units --type=service --all --no-legend \"iptsd*\" | awk \"{print \\$1}\"); do systemctl restart \"$u\" 2>/dev/null || true; done\\nfi\\n' > /usr/lib/systemd/system-sleep/surface-resume.sh && "
+            "chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh && "
+            "iw dev wlp1s0 set power_save off 2>/dev/null || true"
+        )
+        self._btn(nrow1, "Marvell & Wake-Fix", lambda: self.run_admin(marvell_cmd, "Marvell WLAN/BT & Standby-Fix installiert!"), bg="#15803D").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(nrow1, "Bluetooth Reset", lambda: self.run_admin(
+            "modprobe -r btusb 2>/dev/null || true; modprobe btusb && systemctl restart bluetooth && bluetoothctl power on",
+            "Bluetooth neu gestartet!"
+        ), bg="#0C4A6E").pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        nrow2 = tk.Frame(c_net, bg=CARD)
+        nrow2.pack(fill="x", pady=(4, 0))
+        self._btn(nrow2, "iptsd Neustart", lambda: self.run_admin(
+            "for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart \"$u\"; done",
+            "iptsd neu gestartet!"
+        ), bg="#78350F").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._btn(nrow2, "Aktualisieren", self.refresh_status).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+    def _slider(self, parent, label, var, lo, hi, fmt):
+        row = tk.Frame(parent, bg=CARD)
+        row.pack(fill="x", pady=(4, 0))
+        tk.Label(row, text=label, bg=CARD, fg=FG, font=("Sans", 9)).pack(side="left")
+        val_lbl = tk.Label(row, text=fmt(var.get()), bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"))
+        val_lbl.pack(side="right")
+
+        def on_move(v):
+            iv = int(round(float(v)))
+            var.set(iv)
+            val_lbl.config(text=fmt(iv))
+
+        sc = ttk.Scale(parent, from_=lo, to=hi, orient="horizontal", value=var.get(), command=on_move)
+        sc.pack(fill="x", pady=(0, 2))
+        var.trace_add("write", lambda *_: (sc.set(var.get()), val_lbl.config(text=fmt(var.get()))))
+
+    def toggle_compact(self):
+        self.compact = not self.compact
+        if self.compact:
+            self.body_wrap.pack_forget()
+            self.btn_mode.config(text="Öffnen")
+            self.geometry("340x115")
+        else:
+            self.body_wrap.pack(fill="both", expand=True)
+            self.btn_mode.config(text="Kompakt")
+            self.geometry("460x780")
+
+    def preset_finger(self):
+        self.var_act.set(18); self.var_deact.set(14); self.var_stab.set(25)
+        self.var_sizemax.set(28); self.var_overshoot.set(10)
+        self.var_palm.set(True); self.var_stylus_lock.set(True)
+        self.var_msg.set("Finger-Profil (grob) gewählt — jetzt Anwenden drücken")
+
+    def preset_focus(self):
+        self.var_act.set(26); self.var_deact.set(20); self.var_stab.set(14)
+        self.var_sizemax.set(15); self.var_overshoot.set(3)
+        self.var_palm.set(True); self.var_stylus_lock.set(True)
+        self.var_msg.set("Fokus-Profil (präzise) gewählt — jetzt Anwenden drücken")
+
+    def preset_default(self):
+        self.var_act.set(24); self.var_deact.set(20); self.var_stab.set(4)
+        self.var_sizemax.set(20); self.var_overshoot.set(5)
+        self.var_palm.set(True); self.var_stylus_lock.set(True)
+        self.var_touch.set(True); self.var_stylus.set(True)
+        self.var_msg.set("Standard-Profil gewählt — jetzt Anwenden drücken")
+
+    def preset_sensitive(self):
+        self.var_act.set(16); self.var_deact.set(12); self.var_stab.set(3)
+        self.var_sizemax.set(22); self.var_overshoot.set(6)
+        self.var_msg.set("Sensibel-Profil gewählt — jetzt Anwenden drücken")
+
+    def apply_touch(self):
+        act = self.var_act.get()
+        deact = min(self.var_deact.get(), act)
+        stab = f"{self.var_stab.get()/100:.2f}"
+        sz = f"{self.var_sizemax.get()/10:.1f}"
+        ov = f"{self.var_overshoot.get()/10:.1f}"
+        conf = (
+            "[Config]\n\n"
+            "[Touchscreen]\n"
+            f"Disable = {'false' if self.var_touch.get() else 'true'}\n"
+            f"DisableOnPalm = {'true' if self.var_palm.get() else 'false'}\n"
+            f"DisableOnStylus = {'true' if self.var_stylus_lock.get() else 'false'}\n"
+            f"Overshoot = {ov}\n\n"
+            "[Contacts]\n"
+            f"ActivationThreshold = {act}\n"
+            f"DeactivationThreshold = {deact}\n"
+            f"PositionThresholdMin = {stab}\n"
+            "SizeMin = 0.2\n"
+            f"SizeMax = {sz}\n\n"
+            "[Stylus]\n"
+            f"Disable = {'false' if self.var_stylus.get() else 'true'}\n"
+        )
+        cmd = (
+            f"printf %s {shlex.quote(conf)} > /etc/iptsd.conf && "
+            "for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart \"$u\"; done"
+        )
+        self.run_admin(cmd, "Touch-Einstellungen übernommen!")
+
+    def run_admin(self, shell_cmd, ok_msg):
+        self.var_msg.set("Führe Aktion aus (Passwortabfrage)...")
+
+        def worker():
+            p = subprocess.run(["pkexec", "bash", "-c", shell_cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if p.returncode == 0:
+                self.after(0, lambda: (self.var_msg.set(ok_msg), self.refresh_status()))
+            else:
+                err = (p.stderr or p.stdout or "Abgebrochen").strip().splitlines()[-1]
+                self.after(0, lambda: self.var_msg.set(f"Fehler: {err[:70]}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def refresh_status(self):
+        st = collect_status()
+        n_iss = len(st["issues"])
+        if st["touch_ok"] and n_iss == 0:
+            self.lbl_badge.config(text="ALLES OK", fg=GREEN)
+        elif st["touch_ok"]:
+            self.lbl_badge.config(text=f"TOUCH OK · ! {n_iss}", fg=YELLOW)
+        else:
+            self.lbl_badge.config(text="PRÜFEN", fg=RED)
+
+        turbo_txt = "Turbo AN" if st["turbo_on"] else "Turbo AUS"
+        self.lbl_sub.config(text=f"{st['kernel']} · CPU {st['temp_c']} °C · {st['profile']} ({turbo_txt})")
+
+        if n_iss > 0:
+            self.card_issues.config(highlightbackground=YELLOW)
+            self.lbl_issues_hdr.config(text=f"ERKANNTE PROBLEME ({n_iss})", fg=YELLOW)
+            self.lbl_issues.config(text="\n".join(f"• {x}" for x in st["issues"]), fg=FG)
+        else:
+            self.card_issues.config(highlightbackground=GREEN)
+            self.lbl_issues_hdr.config(text="STATUS: ALLES OK", fg=GREEN)
+            self.lbl_issues.config(text="• Touch, Kernel, WLAN, Bluetooth & Kühlung sind optimal eingerichtet.", fg=GREEN)
+
+        self.after(5000, self.refresh_status)
+
+
+if __name__ == "__main__":
+    SurfaceWidgetApp().mainloop()
