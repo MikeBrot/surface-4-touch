@@ -29,6 +29,7 @@ app "Surface Touch" {
   state touchEnabled = true persist
 
   source st = cmd("curl -sf --max-time 2 http://${sh(host)}:${sh(port)}/status 2>/dev/null || echo '{\"online\":false}'") json every 5s
+  source diag = cmd("ssh -i /root/.ssh/surface_ed25519 -o BatchMode=yes -o ConnectTimeout=2 ${sh(sshUser)}@${sh(host)} \"python3 -c 'import json,os,subprocess; run=lambda c: subprocess.run(c,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=2).stdout.strip(); t=0; p=\\\"/sys/class/thermal/thermal_zone5/temp\\\"; t=int(open(p).read().strip())//1000 if os.path.exists(p) else 0; nt=open(\\\"/sys/devices/system/cpu/intel_pstate/no_turbo\\\").read().strip() if os.path.exists(\\\"/sys/devices/system/cpu/intel_pstate/no_turbo\\\") else \\\"0\\\"; print(json.dumps({\\\"ok\\\":True,\\\"tempC\\\":t,\\\"turboOn\\\":nt==\\\"0\\\",\\\"profile\\\":run([\\\"powerprofilesctl\\\",\\\"get\\\"]),\\\"thermald\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"thermald\\\"])==\\\"active\\\",\\\"bt\\\":run([\\\"systemctl\\\",\\\"is-active\\\",\\\"bluetooth\\\"])==\\\"active\\\",\\\"marvellFix\\\":os.path.exists(\\\"/etc/modprobe.d/surface-marvell.conf\\\"),\\\"wakeHook\\\":os.path.exists(\\\"/usr/lib/systemd/system-sleep/surface-resume.sh\\\"),\\\"wifiPs\\\":\\\"on\\\" in run([\\\"iw\\\",\\\"dev\\\",\\\"wlp1s0\\\",\\\"get\\\",\\\"power_save\\\"])}))'\" 2>/dev/null || echo '{\"ok\":false}'") json every 10s
 
   let online = st != null && st.online == true
   let touchOk = online && st.touchOk == true
@@ -36,6 +37,16 @@ app "Surface Touch" {
   let iptsdOk = online && st.iptsdActive == true
   let touchFound = online && st.touchFound == true
   let devices = online ? (st.touchDevices ?? []) : []
+  let diagOk = diag != null && diag.ok == true
+  let tempC = diagOk ? (diag.tempC ?? 0) : 0
+  let turboOn = diagOk && diag.turboOn == true
+  let tempHigh = diagOk && tempC >= 68
+  let btBad = diagOk && diag.bt != true
+  let thermaldBad = diagOk && diag.thermald != true
+  let marvellMissing = diagOk && diag.marvellFix != true
+  let wakeMissing = diagOk && diag.wakeHook != true
+  let wifiPsOn = diagOk && diag.wifiPs == true
+  let hasIssues = !online || !surfaceKernel || !iptsdOk || !touchFound || tempHigh || btBad || thermaldBad || marvellMissing || wakeMissing || wifiPsOn
   let overshootStr = fixed(overshootTenths / 10, 1)
   let stabStr = fixed(stabHundredths / 100, 2)
   let sizeMaxStr = fixed(sizeMaxTenths / 10, 1)
@@ -77,6 +88,65 @@ app "Surface Touch" {
           color: muted
         }
         Text { text: msg; style: small; color: accent }
+      }
+    }
+
+    // Aktuelle Probleme oben auf einen Blick
+    Box {
+      fill: width
+      background: hasIssues ? alpha(red, 0.12) : alpha(green, 0.12)
+      border: 1
+      borderColor: hasIssues ? yellow : green
+      radius: 14
+      padding: 14
+
+      Column {
+        gap: 6
+        Text {
+          text: hasIssues ? "ERKANNTE PROBLEME" : "STATUS: ALLES OK"
+          style: label
+          bold: true
+          color: hasIssues ? yellow : green
+        }
+        if !online {
+          Text { text: "• Surface nicht erreichbar (offline oder Monitor aus)"; style: small; color: red }
+        }
+        if online && !surfaceKernel {
+          Text { text: "• Falscher Kernel aktiv — in linux-surface neu starten"; style: small; color: red }
+        }
+        if online && !iptsdOk {
+          Text { text: "• Touch-Dienst iptsd läuft nicht"; style: small; color: red }
+        }
+        if online && !touchFound {
+          Text { text: "• Kein Touchscreen-Eingabegerät erkannt"; style: small; color: red }
+        }
+        if tempHigh {
+          Text { text: "• CPU warm (${tempC} °C) — unten Kühl-Modus (Turbo aus) testen"; style: small; color: yellow }
+        }
+        if btBad {
+          Text { text: "• Bluetooth-Dienst ist aus — unten Bluetooth Reset nutzen"; style: small; color: red }
+        }
+        if thermaldBad {
+          Text { text: "• Überhitzungsschutz thermald läuft nicht"; style: small; color: red }
+        }
+        if marvellMissing {
+          Text { text: "• Marvell WLAN/BT-Fix fehlt noch — unten Marvell & Wake-Fix tippen"; style: small; color: yellow }
+        }
+        if wakeMissing {
+          Text { text: "• Standby Wake-Fix fehlt noch — unten Marvell & Wake-Fix tippen"; style: small; color: yellow }
+        }
+        if wifiPsOn {
+          Text { text: "• WLAN-Stromsparmodus ist an (kann Abbrüche verursachen)"; style: small; color: yellow }
+        }
+        if !hasIssues {
+          Text {
+            text: diagOk
+              ? "• Keine offenen Probleme — CPU ${tempC} °C (${diag.profile ?? "balanced"}), Touch, WLAN & BT bereit"
+              : "• Touch, Kernel und Dienst laufen einwandfrei"
+            style: small
+            color: green
+          }
+        }
       }
     }
 
