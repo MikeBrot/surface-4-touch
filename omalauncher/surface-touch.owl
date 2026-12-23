@@ -106,6 +106,10 @@ widget "Surface Touch" {
   let usbDisks = diagOk ? (diag.usbDisks ?? []) : []
   let fileItems = (surfFiles != null && surfFiles.ok == true) ? (surfFiles.items ?? []) : []
   let fileParent = (surfFiles != null && surfFiles.parent != null) ? surfFiles.parent : "/home/user"
+  let diskUsed = (surfFiles != null && surfFiles.diskUsed != null) ? surfFiles.diskUsed : 0
+  let diskTotal = (surfFiles != null && surfFiles.diskTotal != null) ? surfFiles.diskTotal : 0
+  let diskPct = (surfFiles != null && surfFiles.diskPct != null) ? surfFiles.diskPct : 0
+  let mediaDir = (surfFiles != null && surfFiles.mediaDir != null) ? surfFiles.mediaDir : "/run/media"
   let batLimitReached = diagOk && chargeAlertOn && acOnline && batPct >= int(chargeLimit)
   let batLow = diagOk && !acOnline && batPct > 0 && batPct <= 20
   let issueCount = (online ? 0 : 1) + (online && !surfaceKernel ? 1 : 0) + (online && !iptsdOk ? 1 : 0) + (online && !touchFound ? 1 : 0) + (tempHigh ? 1 : 0) + (btBad ? 1 : 0) + (thermaldBad ? 1 : 0) + (marvellMissing ? 1 : 0) + (wakeMissing ? 1 : 0) + (wifiPsOn ? 1 : 0) + (batLimitReached ? 1 : 0) + (batLow ? 1 : 0)
@@ -258,7 +262,25 @@ widget "Surface Touch" {
 
             Column {
               gap: 6
-              Text { text: "SURFACE DATEIEN (SFTP)"; style: label; color: yellow; bold: true }
+              Row {
+                fill: width
+                justify: spaceBetween
+                align: center
+                Text { text: "SURFACE DATEIEN (SFTP)"; style: label; color: yellow; bold: true }
+                Text {
+                  text: diskTotal > 0 ? "${diskUsed}/${diskTotal} GB (${diskPct}%)" : ""
+                  style: small
+                  color: diskPct >= 85 ? red : foreground
+                  bold: true
+                }
+              }
+              if diskTotal > 0 {
+                Progress {
+                  value: diskPct
+                  max: 100
+                  color: diskPct >= 85 ? red : (diskPct >= 70 ? yellow : accent)
+                }
+              }
               Text { text: remoteDir; style: small; color: foreground; maxLines: 1 }
               Text { text: fileMsg; style: small; color: accent; maxLines: 2 }
 
@@ -266,7 +288,7 @@ widget "Surface Touch" {
                 fill: width
                 gap: 5
                 Button {
-                  text: "↑ Hoch"
+                  text: "↑"
                   color: muted
                   onTap: { remoteDir = fileParent; refresh() }
                 }
@@ -276,9 +298,9 @@ widget "Surface Touch" {
                   onTap: { remoteDir = "/home/${sshUser}"; refresh() }
                 }
                 Button {
-                  text: "Downl."
-                  color: muted
-                  onTap: { remoteDir = "/home/${sshUser}/Downloads"; refresh() }
+                  text: "USB"
+                  color: yellow
+                  onTap: { remoteDir = mediaDir; refresh() }
                 }
                 Button {
                   text: "Senden ↑"
