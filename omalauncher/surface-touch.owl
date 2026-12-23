@@ -28,6 +28,9 @@ widget "Surface Touch" {
   state remoteDir = "/home/user" persist
   state fileMsg = "Tippen: Ordner öffnen oder Datei aufs Handy laden"
   state xferOut = null
+  state shotPath = ""
+  state shotOut = null
+  state menuMsg = "Steuere Omarchy visuell vom Handy"
   state padAccX = 0
   state padAccY = 0
   state padSens = 4 persist
@@ -74,6 +77,12 @@ widget "Surface Touch" {
     if xferOut != null && trim(xferOut) != "" {
       fileMsg = trim(xferOut)
       refresh()
+    }
+  }
+  on shotOut {
+    if shotOut != null && trim(shotOut) != "" {
+      shotPath = trim(shotOut)
+      menuMsg = "Live-Vorschau aktualisiert"
     }
   }
 
@@ -185,50 +194,67 @@ widget "Surface Touch" {
       padding: [12, 10]
       gap: 10
 
-      // Top 5-Tab Switcher
-      Row {
+      // Top 6-Tab Switcher (2 crisp rows of 3, zero truncation)
+      Column {
         fill: width
-        gap: 4
-        Button {
-          text: "Status"
-          color: activeTab == "status" ? accent : muted
-          weight: 1
-          onTap: activeTab = "status"
-        }
-        Button {
-          text: "Pad"
-          color: activeTab == "pad" ? accent : muted
-          weight: 1
-          onTap: {
-            activeTab = "pad"
-            run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
+        gap: 5
+        Row {
+          fill: width
+          gap: 5
+          Button {
+            text: "Status"
+            color: activeTab == "status" ? accent : muted
+            weight: 1
+            onTap: activeTab = "status"
+          }
+          Button {
+            text: "Menü"
+            color: activeTab == "menu" ? accent : muted
+            weight: 1
+            onTap: {
+              activeTab = "menu"
+              shotOut = run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} shot")
+            }
+          }
+          Button {
+            text: "Pad"
+            color: activeTab == "pad" ? accent : muted
+            weight: 1
+            onTap: {
+              activeTab = "pad"
+              run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
+            }
           }
         }
-        Button {
-          text: "Game"
-          color: activeTab == "game" ? green : muted
-          weight: 1
-          onTap: {
-            activeTab = "game"
-            run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
+        Row {
+          fill: width
+          gap: 5
+          Button {
+            text: "Game"
+            color: activeTab == "game" ? green : muted
+            weight: 1
+            onTap: {
+              activeTab = "game"
+              run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
+            }
           }
-        }
-        Button {
-          text: "Files"
-          color: activeTab == "files" ? yellow : muted
-          weight: 1
-          onTap: {
-            activeTab = "files"
-            refresh()
+          Button {
+            text: "Files"
+            color: activeTab == "files" ? yellow : muted
+            weight: 1
+            onTap: {
+              activeTab = "files"
+              refresh()
+            }
           }
-        }
-        Button {
-          text: "Term"
-          color: activeTab == "term" ? accent : muted
-          weight: 1
-          onTap: {
-            run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
-            activeTab = "term"
+          Button {
+            text: "Term"
+            color: activeTab == "term" ? accent : muted
+            weight: 1
+            onTap: {
+              run("printf '%s@%s\\n' ${sh(sshUser)} ${sh(host)} > /tmp/surface-target")
+              activeTab = "term"
+            }
           }
         }
       }
@@ -245,6 +271,237 @@ widget "Surface Touch" {
           Terminal {
             fill: true
             command: "/usr/local/bin/surface-ssh-shell"
+          }
+        }
+      } else if activeTab == "menu" {
+        Column {
+          fill: true
+          weight: 1
+          gap: 10
+          scroll: true
+
+          // Live Visual Screen Preview of Surface Pro 4
+          Box {
+            fill: width
+            background: alpha(surface, 0.85)
+            border: 1
+            borderColor: accent
+            radius: 14
+            padding: 10
+            Column {
+              fill: width
+              gap: 8
+              Row {
+                fill: width
+                justify: spaceBetween
+                align: center
+                Text { text: "OMARCHY LIVE-VORSCHAU"; style: label; color: accent; bold: true }
+                Button {
+                  text: "↻ Bild"
+                  color: accent
+                  onTap: {
+                    menuMsg = "Lade Bildschirm-Vorschau..."
+                    shotOut = run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} shot")
+                  }
+                }
+              }
+              if shotPath != "" {
+                Box {
+                  fill: width
+                  height: 210
+                  radius: 10
+                  clip: true
+                  border: 1
+                  borderColor: border
+                  onTap: {
+                    menuMsg = "Aktualisiere Vorschau..."
+                    shotOut = run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} shot")
+                  }
+                  Image {
+                    src: shotPath
+                    fill: true
+                    fit: contain
+                  }
+                }
+              } else {
+                Text { text: "Tippe oben auf Bild für eine Live-Vorschau vom Surface."; style: small; color: muted }
+              }
+              Text { text: menuMsg; style: small; color: green; maxLines: 1 }
+            }
+          }
+
+          // Omarchy Menus & Apps
+          Box {
+            fill: width
+            background: alpha(surface, 0.78)
+            border: 1
+            borderColor: border
+            radius: 14
+            padding: 12
+            Column {
+              gap: 8
+              Text { text: "OMARCHY MENÜ & APPS"; style: label; color: accent; bold: true }
+              Row {
+                fill: width
+                gap: 6
+                Button {
+                  text: "Omarchy Menü"
+                  color: green
+                  weight: 1
+                  onTap: {
+                    menuMsg = "Omarchy-Menü umgeschaltet"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} menu")
+                  }
+                }
+                Button {
+                  text: "Alle Apps"
+                  color: accent
+                  weight: 1
+                  onTap: {
+                    menuMsg = "App-Übersicht geöffnet"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} apps")
+                  }
+                }
+              }
+              Row {
+                fill: width
+                gap: 6
+                Button {
+                  text: "Terminal"
+                  color: muted
+                  weight: 1
+                  onTap: {
+                    menuMsg = "Terminal auf Surface gestartet"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} terminal")
+                  }
+                }
+                Button {
+                  text: "Browser"
+                  color: muted
+                  weight: 1
+                  onTap: {
+                    menuMsg = "Browser auf Surface gestartet"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} browser")
+                  }
+                }
+                Button {
+                  text: "Dateien"
+                  color: muted
+                  weight: 1
+                  onTap: {
+                    menuMsg = "Dateimanager gestartet"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} files")
+                  }
+                }
+              }
+              Row {
+                fill: width
+                gap: 6
+                Button {
+                  text: "Themes"
+                  color: yellow
+                  weight: 1
+                  onTap: {
+                    menuMsg = "Theme-Menü geöffnet"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} themes")
+                  }
+                }
+                Button {
+                  text: "Wallpaper"
+                  color: yellow
+                  weight: 1
+                  onTap: {
+                    menuMsg = "Wallpaper-Auswahl geöffnet"
+                    run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} wallpaper")
+                  }
+                }
+              }
+            }
+          }
+
+          // Windows, Workspaces, Audio & Brightness
+          Box {
+            fill: width
+            background: alpha(surface, 0.78)
+            border: 1
+            borderColor: border
+            radius: 14
+            padding: 12
+            Column {
+              gap: 8
+              Text { text: "FENSTER, TON & HELLIGKEIT"; style: label; color: accent; bold: true }
+              Row {
+                fill: width
+                gap: 6
+                Button {
+                  text: "◀ Space"
+                  color: muted
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} ws_prev")
+                }
+                Button {
+                  text: "Space ▶"
+                  color: muted
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} ws_next")
+                }
+                Button {
+                  text: "Vollbild"
+                  color: accent
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} fullscreen")
+                }
+                Button {
+                  text: "✕ Zu"
+                  color: red
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} close")
+                }
+              }
+              Row {
+                fill: width
+                gap: 6
+                Button {
+                  text: "Ton -"
+                  color: muted
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} vol_down")
+                }
+                Button {
+                  text: "Mute"
+                  color: yellow
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} vol_mute")
+                }
+                Button {
+                  text: "Ton +"
+                  color: muted
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} vol_up")
+                }
+              }
+              Row {
+                fill: width
+                gap: 6
+                Button {
+                  text: "Hell -"
+                  color: muted
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} bright_dn")
+                }
+                Button {
+                  text: "Hell +"
+                  color: muted
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} bright_up")
+                }
+                Button {
+                  text: "Sperren"
+                  color: red
+                  weight: 1
+                  onTap: run("/usr/local/bin/surface-omarchy-action ${sh(sshUser)} ${sh(host)} lock")
+                }
+              }
+            }
           }
         }
       } else if activeTab == "files" {
