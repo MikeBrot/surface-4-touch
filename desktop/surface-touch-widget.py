@@ -156,8 +156,8 @@ class SurfaceWidgetApp(tk.Tk):
         self.title("Surface 4 Touch Widget")
         self.configure(bg=BG)
         self.compact = False
-        self.geometry("460x780")
-        self.minsize(300, 140)
+        self.geometry("350x520")
+        self.minsize(250, 84)
 
         self.var_act = tk.IntVar(value=24)
         self.var_deact = tk.IntVar(value=20)
@@ -185,43 +185,43 @@ class SurfaceWidgetApp(tk.Tk):
         s.configure("TScale", background=CARD, troughcolor="#0B101A", sliderthickness=22)
 
     def _card(self, parent, border=BORDER):
-        f = tk.Frame(parent, bg=CARD, highlightbackground=border, highlightthickness=1, padx=12, pady=10)
-        f.pack(fill="x", padx=12, pady=6)
+        f = tk.Frame(parent, bg=CARD, highlightbackground=border, highlightthickness=1, padx=9, pady=7)
+        f.pack(fill="x", padx=8, pady=4)
         return f
 
     def _btn(self, parent, text, cmd, bg="#22304A", fg=FG):
         b = tk.Button(
             parent, text=text, command=cmd, bg=bg, fg=fg,
             activebackground=ACCENT, activeforeground="#081018",
-            relief="flat", bd=0, padx=10, pady=8,
-            font=("Sans", 10, "bold"), cursor="hand2"
+            relief="flat", bd=0, padx=7, pady=5,
+            font=("Sans", 9, "bold"), cursor="hand2"
         )
         return b
 
     def _build_ui(self):
         # Top compact header bar
-        hdr = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10)
-        hdr.pack(fill="x", padx=12, pady=(10, 6))
+        hdr = tk.Frame(self, bg=CARD, highlightbackground=BORDER, highlightthickness=1, padx=9, pady=7)
+        hdr.pack(fill="x", padx=8, pady=(7, 4))
 
         top_row = tk.Frame(hdr, bg=CARD)
         top_row.pack(fill="x")
-        self.lbl_title = tk.Label(top_row, text="Surface Pro 4", bg=CARD, fg=FG, font=("Sans", 13, "bold"))
+        self.lbl_title = tk.Label(top_row, text="Surface 4", bg=CARD, fg=FG, font=("Sans", 11, "bold"))
         self.lbl_title.pack(side="left")
 
         self.btn_mode = tk.Button(
-            top_row, text="Kompakt", command=self.toggle_compact,
-            bg="#22304A", fg=ACCENT, relief="flat", padx=8, pady=3, font=("Sans", 9, "bold"), cursor="hand2"
+            top_row, text="Klein", command=self.toggle_compact,
+            bg="#22304A", fg=ACCENT, relief="flat", padx=6, pady=2, font=("Sans", 8, "bold"), cursor="hand2"
         )
         self.btn_mode.pack(side="right")
 
-        self.lbl_badge = tk.Label(top_row, text="...", bg=CARD, fg=GREEN, font=("Sans", 11, "bold"), padx=10)
+        self.lbl_badge = tk.Label(top_row, text="...", bg=CARD, fg=GREEN, font=("Sans", 9, "bold"), padx=6)
         self.lbl_badge.pack(side="right")
 
-        self.lbl_sub = tk.Label(hdr, text="Lade Status...", bg=CARD, fg=MUTED, font=("Sans", 9), anchor="w")
-        self.lbl_sub.pack(fill="x", pady=(4, 0))
+        self.lbl_sub = tk.Label(hdr, text="Lade Status...", bg=CARD, fg=MUTED, font=("Sans", 8), anchor="w")
+        self.lbl_sub.pack(fill="x", pady=(3, 0))
 
-        self.lbl_msg = tk.Label(hdr, textvariable=self.var_msg, bg=CARD, fg=ACCENT, font=("Sans", 9), anchor="w")
-        self.lbl_msg.pack(fill="x", pady=(2, 0))
+        self.lbl_msg = tk.Label(hdr, textvariable=self.var_msg, bg=CARD, fg=ACCENT, font=("Sans", 8), anchor="w")
+        self.lbl_msg.pack(fill="x", pady=(1, 0))
 
         # Scrollable main container (hidden in compact mode)
         self.body_wrap = tk.Frame(self, bg=BG)
@@ -241,7 +241,7 @@ class SurfaceWidgetApp(tk.Tk):
         self.card_issues = self._card(self.scroll_frame, border=YELLOW)
         self.lbl_issues_hdr = tk.Label(self.card_issues, text="ERKANNTE PROBLEME", bg=CARD, fg=YELLOW, font=("Sans", 9, "bold"), anchor="w")
         self.lbl_issues_hdr.pack(fill="x")
-        self.lbl_issues = tk.Label(self.card_issues, text="Prüfe...", bg=CARD, fg=FG, font=("Sans", 9), justify="left", anchor="w", wraplength=400)
+        self.lbl_issues = tk.Label(self.card_issues, text="Prüfe...", bg=CARD, fg=FG, font=("Sans", 8), justify="left", anchor="w", wraplength=300)
         self.lbl_issues.pack(fill="x", pady=(4, 0))
 
         # 1b. Battery & Charging Control
@@ -321,7 +321,7 @@ class SurfaceWidgetApp(tk.Tk):
         # 4. WLAN, Bluetooth, USB & Standby
         c_net = self._card(self.scroll_frame)
         tk.Label(c_net, text="VERBINDUNGEN: WLAN, BLUETOOTH & USB", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 4))
-        self.lbl_conn = tk.Label(c_net, text="Lade Verbindungen...", bg=CARD, fg=MUTED, font=("Sans", 9), justify="left", anchor="w", wraplength=400)
+        self.lbl_conn = tk.Label(c_net, text="Lade Verbindungen...", bg=CARD, fg=MUTED, font=("Sans", 8), justify="left", anchor="w", wraplength=300)
         self.lbl_conn.pack(fill="x", pady=(0, 6))
         nrow_usb = tk.Frame(c_net, bg=CARD)
         nrow_usb.pack(fill="x", pady=(0, 4))
@@ -377,11 +377,11 @@ class SurfaceWidgetApp(tk.Tk):
         if self.compact:
             self.body_wrap.pack_forget()
             self.btn_mode.config(text="Öffnen")
-            self.geometry("340x115")
+            self.geometry("260x88")
         else:
             self.body_wrap.pack(fill="both", expand=True)
-            self.btn_mode.config(text="Kompakt")
-            self.geometry("460x780")
+            self.btn_mode.config(text="Klein")
+            self.geometry("350x520")
 
     def preset_finger(self):
         self.var_act.set(18); self.var_deact.set(14); self.var_stab.set(25)
