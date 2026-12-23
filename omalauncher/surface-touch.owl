@@ -30,8 +30,8 @@ widget "Surface Touch" {
   state xferOut = null
   state padAccX = 0
   state padAccY = 0
-  state padSens = 2
-  state gameSens = 2
+  state padSens = 4 persist
+  state gameSens = 4 persist
   state msg = "Bereit für Touch-Steuerung"
 
   on usbScanOut {
@@ -380,22 +380,22 @@ widget "Surface Touch" {
             fill: width
             gap: 6
             Button {
-              text: "Aim 1x"
-              color: gameSens == 1 ? accent : muted
-              weight: 1
-              onTap: gameSens = 1
-            }
-            Button {
               text: "Aim 2x"
               color: gameSens == 2 ? accent : muted
               weight: 1
               onTap: gameSens = 2
             }
             Button {
-              text: "Aim 3x"
-              color: gameSens == 3 ? accent : muted
+              text: "Aim 4x"
+              color: gameSens == 4 ? accent : muted
               weight: 1
-              onTap: gameSens = 3
+              onTap: gameSens = 4
+            }
+            Button {
+              text: "Aim 6x"
+              color: gameSens == 6 ? accent : muted
+              weight: 1
+              onTap: gameSens = 6
             }
             Button {
               text: "Esc"
@@ -652,6 +652,30 @@ widget "Surface Touch" {
           weight: 1
           gap: 8
 
+          // Touchpad speed selector
+          Row {
+            fill: width
+            gap: 6
+            Button {
+              text: "Tempo 2x"
+              color: padSens == 2 ? accent : muted
+              weight: 1
+              onTap: padSens = 2
+            }
+            Button {
+              text: "Tempo 4x"
+              color: padSens == 4 ? accent : muted
+              weight: 1
+              onTap: padSens = 4
+            }
+            Button {
+              text: "Tempo 6x"
+              color: padSens == 6 ? accent : muted
+              weight: 1
+              onTap: padSens = 6
+            }
+          }
+
           // Touchpad area (non-scrolling)
           Box {
             fill: true
@@ -668,7 +692,7 @@ widget "Surface Touch" {
             onDrag: {
               padAccX = padAccX + dx * padSens
               padAccY = padAccY + dy * padSens
-              if abs(padAccX) + abs(padAccY) >= 10 {
+              if abs(padAccX) + abs(padAccY) >= 6 {
                 let mx = int(round(padAccX))
                 let my = int(round(padAccY))
                 padAccX = 0
