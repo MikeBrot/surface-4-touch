@@ -123,3 +123,18 @@ data class DiscoveredHost(
     val name: String,
     val kind: String // "surface", "omarchy", "ssh"
 )
+
+data class AppUpdateInfo(
+    val checking: Boolean = false,
+    val downloading: Boolean = false,
+    val latestVersion: String = "",
+    val apkUrl: String = "",
+    val releaseUrl: String = "",
+    val hasUpdate: Boolean = false,
+    val message: String = ""
+)
+
+data class ScreenDimensions(
+    val width: Int = 1368,
+    val height: Int = 912
+)

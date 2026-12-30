@@ -25,6 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -35,46 +37,114 @@ import androidx.compose.ui.unit.sp
 fun TermTab(
     terminalOutput: String,
     agentName: String,
+    vibeMode: String,
+    promptDraft: String,
     isRunning: Boolean,
+    onPromptDraftChange: (String) -> Unit,
+    onVibeModeChange: (String) -> Unit,
     onSelectAgent: (String) -> Unit,
+    onVoiceInputClick: () -> Unit,
+    onSubmitVibePrompt: (String) -> Unit,
     onRunShellCommand: (String) -> Unit,
-    onSendAgentPrompt: (String) -> Unit,
+    onOpenSurfaceTerminal: () -> Unit,
     onClearOutput: () -> Unit
 ) {
-    var cmdInput by remember { mutableStateOf("") }
-    var agentPrompt by remember { mutableStateOf("") }
     val scrollState = rememberScrollState()
 
     LaunchedEffect(terminalOutput.length) {
         scrollState.animateScrollTo(scrollState.maxValue)
     }
 
+    val modeLabel = when (vibeMode) {
+        "live" -> "Live auf Omarchy"
+        "shell" -> "SSH-Shell"
+        else -> "KI-Agent ($agentName)"
+    }
+
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // KI-Agent Prompt Card
+        // Vibe Term Omarchy Control Card
         SurfaceCard(borderColor = SurfaceColors.Accent) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("SURFACE KI-AGENT PROMPT", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
-                Text(agentName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Green)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("VIBE TERM · OMARCHY LINUX", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
+                Text(modeLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Green)
             }
             Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ActionBtn("Antigravity", if (agentName == "agy") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { onSelectAgent("agy") }
-                ActionBtn("Claude", if (agentName == "claude") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { onSelectAgent("claude") }
-                ActionBtn("OpenCode", if (agentName == "opencode") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { onSelectAgent("opencode") }
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = agentPrompt,
-                    onValueChange = { agentPrompt = it },
-                    placeholder = { Text("Prompt an $agentName auf dem Surface...", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ActionBtn(
+                    text = "KI-Agent",
+                    color = if (vibeMode == "agent") SurfaceColors.Accent else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onVibeModeChange("agent") }
                 )
-                ActionBtn("Senden", SurfaceColors.Green, enabled = !isRunning && agentPrompt.isNotBlank()) {
-                    val p = agentPrompt.trim()
-                    agentPrompt = ""
-                    onSendAgentPrompt(p)
+                ActionBtn(
+                    text = "Live tippen",
+                    color = if (vibeMode == "live") SurfaceColors.Green else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onVibeModeChange("live") }
+                )
+                ActionBtn(
+                    text = "SSH-Befehl",
+                    color = if (vibeMode == "shell") SurfaceColors.Yellow else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onVibeModeChange("shell") }
+                )
+            }
+            if (vibeMode == "agent") {
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionBtn("Antigravity", if (agentName == "agy") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { onSelectAgent("agy") }
+                    ActionBtn("Claude", if (agentName == "claude") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { onSelectAgent("claude") }
+                    ActionBtn("OpenCode", if (agentName == "opencode") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { onSelectAgent("opencode") }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            val placeholder = when (vibeMode) {
+                "live" -> "Prompt live ins aktive Omarchy-Fenster..."
+                "shell" -> "SSH-Befehl auf Omarchy ausführen..."
+                else -> "Prompt an $agentName auf Omarchy Linux..."
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = promptDraft,
+                    onValueChange = onPromptDraftChange,
+                    placeholder = { Text(placeholder, fontSize = 12.sp) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        if (promptDraft.isNotBlank() && !isRunning) {
+                            val text = promptDraft.trim()
+                            onPromptDraftChange("")
+                            onSubmitVibePrompt(text)
+                        }
+                    }),
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "Vibe Term Omarchy Prompt" }
+                )
+                ActionBtn(
+                    text = "🎤",
+                    color = SurfaceColors.Yellow,
+                    enabled = !isRunning,
+                    modifier = Modifier.semantics { contentDescription = "Spracheingabe" },
+                    onClick = onVoiceInputClick
+                )
+                ActionBtn(
+                    text = if (isRunning) "..." else "Senden",
+                    color = SurfaceColors.Green,
+                    enabled = !isRunning && promptDraft.isNotBlank(),
+                    modifier = Modifier.semantics { contentDescription = "Vibe Term Senden" }
+                ) {
+                    val text = promptDraft.trim()
+                    onPromptDraftChange("")
+                    onSubmitVibePrompt(text)
                 }
             }
         }
@@ -93,7 +163,9 @@ fun TermTab(
                     .padding(10.dp)
             ) {
                 Text(
-                    text = terminalOutput.ifBlank { "SSH-Konsole bereit. Befehl unten eingeben oder Schnell-Button nutzen." },
+                    text = terminalOutput.ifBlank {
+                        "Vibe Term bereit — direkt mit Omarchy Linux verbunden.\nTippen, diktieren (🎤) oder per Agent ausführen."
+                    },
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     color = SurfaceColors.Foreground
@@ -101,8 +173,9 @@ fun TermTab(
             }
         }
 
-        // Quick diagnostics commands
+        // Quick Actions & Diagnostics
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            ActionBtn("🖥 Term", SurfaceColors.Accent, Modifier.weight(1f), enabled = !isRunning, onClick = onOpenSurfaceTerminal)
             ActionBtn("Temp", SurfaceColors.Muted, Modifier.weight(1f), enabled = !isRunning) {
                 onRunShellCommand("echo 'Profil:' \$(powerprofilesctl get); echo 'Governor:' \$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null); echo 'Turbo aus:' \$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null); for z in /sys/class/thermal/thermal_zone*; do echo \"\$(cat \$z/type 2>/dev/null): \$((\$(cat \$z/temp 2>/dev/null)/1000)) C\"; done")
             }
@@ -113,30 +186,6 @@ fun TermTab(
                 onRunShellCommand("uname -a && systemctl status 'iptsd*' --no-pager | head -n 12")
             }
             ActionBtn("Leeren", SurfaceColors.Red, onClick = onClearOutput)
-        }
-
-        // Command input bar
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = cmdInput,
-                onValueChange = { cmdInput = it },
-                placeholder = { Text("SSH-Befehl ausführen...", fontSize = 13.sp) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = {
-                    if (cmdInput.isNotBlank() && !isRunning) {
-                        val c = cmdInput.trim()
-                        cmdInput = ""
-                        onRunShellCommand(c)
-                    }
-                }),
-                modifier = Modifier.weight(1f)
-            )
-            ActionBtn(if (isRunning) "..." else "Run", SurfaceColors.Accent, enabled = !isRunning && cmdInput.isNotBlank()) {
-                val c = cmdInput.trim()
-                cmdInput = ""
-                onRunShellCommand(c)
-            }
         }
     }
 }

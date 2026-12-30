@@ -12,6 +12,7 @@ import de.mikebrot.surface4touch.model.OmarchyMenuItem
 import de.mikebrot.surface4touch.model.OmarchyMenuResult
 import de.mikebrot.surface4touch.model.RemoteFileEntry
 import de.mikebrot.surface4touch.model.RemoteFilesResult
+import de.mikebrot.surface4touch.model.ScreenDimensions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -485,6 +486,181 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
 
     suspend fun captureScreenshot(cfg: ConnectionConfig): ByteArray? {
         return execRawBytes(cfg, "$ENV_PREFIX grim -s 0.35 -t png -", timeoutMs = 10000)
+    }
+
+    suspend fun captureLiveFrame(
+        cfg: ConnectionConfig,
+        scale: Float = 0.35f,
+        quality: Int = 60
+    ): ByteArray? {
+        val s = String.format(Locale.US, "%.2f", scale)
+        val cmd = "$ENV_PREFIX grim -s $s -t jpeg -q $quality - 2>/dev/null || grim -s $s -t png -"
+        return execRawBytes(cfg, cmd, timeoutMs = 8000)
+    }
+
+    suspend fun fetchScreenDimensions(cfg: ConnectionConfig): ScreenDimensions {
+        val py = """
+import json, subprocess
+try:
+    out = subprocess.check_output(["hyprctl", "monitors", "-j"], text=True, timeout=3)
+    mons = json.loads(out)
+    m = next((x for x in mons if x.get("focused")), mons[0] if mons else None)
+    if m:
+        sc = float(m.get("scale", 1.0) or 1.0)
+        w = int(round(float(m.get("width", 1368)) / sc))
+        h = int(round(float(m.get("height", 912)) / sc))
+        print(json.dumps({"w": max(1, w), "h": max(1, h)}))
+except Exception:
+    pass
+""".trimIndent()
+        val res = exec(cfg, "$ENV_PREFIX python3 -c ${shQuote(py)}", timeoutMs = 5000)
+        if (res.exitCode == 0 && res.stdout.isNotBlank()) {
+            try {
+                val j = JSONObject(res.stdout.trim())
+                val w = j.optInt("w", 1368)
+                val h = j.optInt("h", 912)
+                if (w > 100 && h > 100) return ScreenDimensions(w, h)
+            } catch (_: Exception) {
+            }
+        }
+        return ScreenDimensions()
+    }
+
+    suspend fun tapAtScreenPoint(
+        cfg: ConnectionConfig,
+        x: Int,
+        y: Int,
+        button: String = "left"
+    ): Boolean {
+        val safeBtn = when (button) {
+            "right", "double", "middle" -> button
+            else -> "left"
+        }
+        val payload = "{\"button\":\"$safeBtn\"}"
+        val cmd = "$ENV_PREFIX hyprctl dispatch movecursor $x $y >/dev/null 2>&1; curl -sf -m 1 -X POST -H 'Content-Type: application/json' -d '$payload' http://127.0.0.1:8798/click"
+        return exec(cfg, cmd, timeoutMs = 4000).exitCode == 0
+    }
+
+    suspend fun runQuickDesktopAction(cfg: ConnectionConfig, action: String): Boolean {
+        val inner = when (action) {
+            "vol_down" -> "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- >/dev/null 2>&1"
+            "vol_up" -> "wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ >/dev/null 2>&1"
+            "vol_mute" -> "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle >/dev/null 2>&1"
+            "bright_dn" -> "brightnessctl set 10%- >/dev/null 2>&1"
+            "bright_up" -> "brightnessctl set 10%+ >/dev/null 2>&1"
+            "media_play" -> "playerctl play-pause >/dev/null 2>&1"
+            "ws_prev" -> "hyprctl dispatch workspace e-1 >/dev/null 2>&1"
+            "ws_next" -> "hyprctl dispatch workspace e+1 >/dev/null 2>&1"
+            "fullscreen" -> "hyprctl dispatch fullscreen 1 >/dev/null 2>&1"
+            "close" -> "hyprctl dispatch killactive >/dev/null 2>&1"
+            "lock" -> "setsid nohup omarchy-lock-screen >/dev/null 2>&1 </dev/null &"
+            "menu" -> "omarchy-shell shell toggle omarchy.menu '{\"menu\":\"root\"}' >/dev/null 2>&1 &"
+            "terminal" -> "setsid nohup xdg-terminal-exec >/dev/null 2>&1 </dev/null &"
+            else -> return false
+        }
+        return exec(cfg, "$ENV_PREFIX $inner", timeoutMs = 5000).exitCode == 0
+    }
+
+    suspend fun downloadRemoteBytes(
+        cfg: ConnectionConfig,
+        remotePath: String,
+        maxBytes: Long = 8L * 1024 * 1024
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            val sess = ensureSession(cfg)
+            val sftp = sess.openChannel("sftp") as ChannelSftp
+            sftp.connect(5000)
+            try {
+                val attrs = sftp.stat(remotePath)
+                if (attrs.size > maxBytes) {
+                    error("Bild zu groß für Vorschau (> 8 MB)")
+                }
+                val out = ByteArrayOutputStream()
+                sftp.get(remotePath, out)
+                out.toByteArray()
+            } finally {
+                sftp.disconnect()
+            }
+        }
+    }
+
+    suspend fun extractRemoteArchive(
+        cfg: ConnectionConfig,
+        archivePath: String,
+        targetDir: String
+    ): ExecResult {
+        val payload = JSONObject()
+            .put("archive", archivePath)
+            .put("target", targetDir)
+            .toString()
+        val py = """
+import json, os, shutil, subprocess, sys, tarfile, zipfile
+data = json.loads(sys.stdin.read())
+arc = data["archive"]
+dest = data["target"]
+low = arc.lower()
+if low.endswith(".zip"):
+    with zipfile.ZipFile(arc, "r") as zf:
+        zf.extractall(dest)
+elif low.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
+    with tarfile.open(arc, "r:*") as tf:
+        tf.extractall(dest)
+elif low.endswith((".7z", ".rar")):
+    exe = shutil.which("7z") or shutil.which("7za") or shutil.which("unrar")
+    if not exe:
+        sys.stderr.write("Kein 7z/unrar auf dem Surface installiert\n")
+        sys.exit(1)
+    cmd = [exe, "x", "-y", f"-o{dest}", arc] if "7z" in os.path.basename(exe) else [exe, "x", "-o+", arc, dest]
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stderr or "Entpacken fehlgeschlagen\n")
+        sys.exit(r.returncode)
+else:
+    sys.stderr.write("Archivformat nicht unterstützt\n")
+    sys.exit(1)
+""".trimIndent()
+        return exec(cfg, "python3 -c ${shQuote(py)}", stdin = payload, timeoutMs = 120000)
+    }
+
+    suspend fun compressRemoteEntries(
+        cfg: ConnectionConfig,
+        sources: List<String>,
+        targetDir: String,
+        zipName: String
+    ): ExecResult {
+        if (sources.isEmpty()) return ExecResult(1, "", "Keine Auswahl")
+        val cleanZip = zipName.trim().let { if (it.endsWith(".zip", true)) it else "$it.zip" }
+        val payload = JSONObject()
+            .put("sources", JSONArray(sources))
+            .put("dest", if (targetDir == "/") "/$cleanZip" else "${targetDir.trimEnd('/')}/$cleanZip")
+            .toString()
+        val py = """
+import json, os, sys, zipfile
+data = json.loads(sys.stdin.read())
+dest = data["dest"]
+if os.path.exists(dest):
+    base, ext = os.path.splitext(dest)
+    n = 2
+    while os.path.exists(f"{base}_{n}{ext}"):
+        n += 1
+    dest = f"{base}_{n}{ext}"
+with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+    for src in data["sources"]:
+        if os.path.isdir(src):
+            parent = os.path.dirname(src.rstrip("/"))
+            for root, dirs, files in os.walk(src):
+                if not dirs and not files:
+                    rel = os.path.relpath(root, parent)
+                    zf.writestr(rel + "/", "")
+                for fn in files:
+                    fp = os.path.join(root, fn)
+                    if os.path.isfile(fp):
+                        zf.write(fp, os.path.relpath(fp, parent))
+        elif os.path.isfile(src):
+            zf.write(src, os.path.basename(src))
+print(os.path.basename(dest))
+""".trimIndent()
+        return exec(cfg, "python3 -c ${shQuote(py)}", stdin = payload, timeoutMs = 120000)
     }
 
     suspend fun listRemoteFiles(cfg: ConnectionConfig, dir: String): RemoteFilesResult = withContext(Dispatchers.IO) {

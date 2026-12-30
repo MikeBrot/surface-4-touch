@@ -1,7 +1,9 @@
 package de.mikebrot.surface4touch.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +59,8 @@ fun FilesTab(
     isBusy: Boolean,
     textEditorEntry: RemoteFileEntry?,
     textEditorContent: String,
+    imagePreviewEntry: RemoteFileEntry?,
+    imagePreviewBytes: ByteArray?,
     onNavigate: (String) -> Unit,
     onRefresh: () -> Unit,
     onUploadClick: () -> Unit,
@@ -70,6 +76,10 @@ fun FilesTab(
     onOpenTextEditor: (RemoteFileEntry) -> Unit,
     onSaveTextEditor: (RemoteFileEntry, String) -> Unit,
     onCloseTextEditor: () -> Unit,
+    onOpenImagePreview: (RemoteFileEntry) -> Unit,
+    onCloseImagePreview: () -> Unit,
+    onExtractArchive: (RemoteFileEntry) -> Unit,
+    onCompressItems: (List<RemoteFileEntry>, String) -> Unit,
     onOpenOnSurface: (RemoteFileEntry) -> Unit,
     onExecuteOnSurface: (RemoteFileEntry) -> Unit
 ) {
@@ -300,6 +310,12 @@ fun FilesTab(
                         selectMode = false
                         selectedPaths = emptySet()
                     }
+                    ActionBtn("ZIP", SurfaceColors.Accent, enabled = selectedEntries.isNotEmpty() && !isBusy) {
+                        val defaultName = if (selectedEntries.size == 1) selectedEntries.first().name else "archiv"
+                        onCompressItems(selectedEntries, "$defaultName.zip")
+                        selectMode = false
+                        selectedPaths = emptySet()
+                    }
                     ActionBtn("Löschen", SurfaceColors.Red, Modifier.weight(1f), enabled = selectedEntries.isNotEmpty() && !isBusy) {
                         deleteTargets = selectedEntries
                     }
@@ -480,7 +496,17 @@ fun FilesTab(
                                 actionEntry = null
                                 onDownloadFile(entry)
                             }
-                            if (entry.sizeBytes <= 131072L) {
+                            if (isImageFileName(entry.name)) {
+                                ActionBtn("🖼 Vorschau", SurfaceColors.Green, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onOpenImagePreview(entry)
+                                }
+                            } else if (isArchiveFileName(entry.name)) {
+                                ActionBtn("📦 Entpacken", SurfaceColors.Yellow, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onExtractArchive(entry)
+                                }
+                            } else if (entry.sizeBytes <= 131072L) {
                                 ActionBtn("Text/Editor", SurfaceColors.Accent, Modifier.weight(1f)) {
                                     actionEntry = null
                                     onOpenTextEditor(entry)
@@ -496,6 +522,10 @@ fun FilesTab(
                         ActionBtn("Verschieben", SurfaceColors.Yellow, Modifier.weight(1f)) {
                             actionEntry = null
                             onMoveItems(listOf(entry))
+                        }
+                        ActionBtn("📦 ZIP", SurfaceColors.Accent) {
+                            actionEntry = null
+                            onCompressItems(listOf(entry), "${entry.name}.zip")
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -721,4 +751,72 @@ fun FilesTab(
             }
         )
     }
+
+    // Image Preview Dialog
+    imagePreviewEntry?.let { entry ->
+        val imgBmp = remember(imagePreviewBytes) {
+            imagePreviewBytes?.let {
+                try {
+                    BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = onCloseImagePreview,
+            containerColor = SurfaceColors.Card,
+            title = {
+                Text(
+                    text = "🖼 ${entry.name}",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SurfaceColors.Foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                if (imgBmp != null) {
+                    Image(
+                        bitmap = imgBmp,
+                        contentDescription = entry.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp, max = 380.dp)
+                    )
+                } else {
+                    Text("Bild konnte nicht geladen werden.", fontSize = 13.sp, color = SurfaceColors.Muted)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = entry
+                    onCloseImagePreview()
+                    onOpenOnSurface(target)
+                }) {
+                    Text("Auf Surface öffnen", color = SurfaceColors.Green, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCloseImagePreview) {
+                    Text("Schließen", color = SurfaceColors.Muted)
+                }
+            }
+        )
+    }
+}
+
+private fun isImageFileName(name: String): Boolean {
+    val low = name.lowercase()
+    return low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") ||
+        low.endsWith(".webp") || low.endsWith(".gif") || low.endsWith(".bmp")
+}
+
+private fun isArchiveFileName(name: String): Boolean {
+    val low = name.lowercase()
+    return low.endsWith(".zip") || low.endsWith(".tar.gz") || low.endsWith(".tgz") ||
+        low.endsWith(".tar.xz") || low.endsWith(".tar.bz2") || low.endsWith(".tar") ||
+        low.endsWith(".7z") || low.endsWith(".rar")
 }

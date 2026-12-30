@@ -1,7 +1,9 @@
 package de.mikebrot.surface4touch.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +30,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import de.mikebrot.surface4touch.model.AppUpdateInfo
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
 import de.mikebrot.surface4touch.model.DiscoveredHost
@@ -39,6 +42,8 @@ import kotlin.math.roundToInt
 @Composable
 fun StatusTab(
     appVersion: String,
+    updateInfo: AppUpdateInfo,
+    collapsedSections: Set<String>,
     config: ConnectionConfig,
     status: MonitorStatus,
     diag: DiagData,
@@ -51,6 +56,8 @@ fun StatusTab(
     autoCoolTemp: Int,
     autoCoolOn: Boolean,
     autoGovOn: Boolean,
+    onToggleSection: (String) -> Unit,
+    onUpdateClick: () -> Unit,
     onTouchChange: (TouchSettings) -> Unit,
     onChargeLimitChange: (Int) -> Unit,
     onChargeAlertToggle: () -> Unit,
@@ -102,6 +109,17 @@ fun StatusTab(
     val batLimitReached = diagOk && chargeAlertOn && diag.acOnline && diag.batPct >= chargeLimit
     val batLow = diagOk && !diag.acOnline && diag.batPct in 1..20
 
+    val activeFixCount = listOf(
+        touchOk,
+        diagOk && diag.bootDefault,
+        marvellWakeInstalled,
+        diagOk && diag.btAudioFix,
+        diagOk && diag.autoCoolInstalled,
+        diagOk && diag.autoGovInstalled,
+        diagOk && !thermaldBad,
+        diagOk && !wifiPsOn
+    ).count { it }
+
     val issues = buildList {
         if (!online) add("Surface nicht erreichbar (offline oder Port 8799 aus)" to SurfaceColors.Red)
         if (online && !surfaceKernel) add("Falscher Kernel aktiv — in linux-surface neu starten" to SurfaceColors.Red)
@@ -135,7 +153,7 @@ fun StatusTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Live Header
+        // Live Header with App Version + GitHub Update Button
         SurfaceCard(
             borderColor = when {
                 touchOk -> SurfaceColors.Green
@@ -150,13 +168,16 @@ fun StatusTab(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = "Surface Pro 4 Touch",
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        color = SurfaceColors.Foreground
+                        color = SurfaceColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "v$appVersion",
@@ -187,6 +208,40 @@ fun StatusTab(
                     text = "CPU ${diag.tempC} °C · Akku ${diag.batPct}% · ${diag.profile.ifBlank { "—" }}",
                     fontSize = 12.sp,
                     color = SurfaceColors.Foreground
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val updLabel = when {
+                    updateInfo.downloading -> "Lade APK..."
+                    updateInfo.checking -> "Prüfe GitHub..."
+                    updateInfo.hasUpdate -> "Update v${updateInfo.latestVersion} installieren"
+                    else -> "Update prüfen"
+                }
+                val updColor = when {
+                    updateInfo.hasUpdate -> SurfaceColors.Green
+                    updateInfo.checking || updateInfo.downloading -> SurfaceColors.Yellow
+                    else -> SurfaceColors.Accent
+                }
+                ActionBtn(
+                    text = updLabel,
+                    color = updColor,
+                    modifier = Modifier.weight(1f),
+                    enabled = !updateInfo.checking && !updateInfo.downloading,
+                    onClick = onUpdateClick
+                )
+                ActionBtn("↻", SurfaceColors.Muted, onClick = onRefresh)
+            }
+            if (updateInfo.message.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = updateInfo.message,
+                    fontSize = 11.sp,
+                    color = if (updateInfo.hasUpdate) SurfaceColors.Green else SurfaceColors.Muted
                 )
             }
             Spacer(Modifier.height(4.dp))
@@ -222,39 +277,33 @@ fun StatusTab(
             }
         }
 
-        // Installations-Uebersicht
-        SurfaceCard {
-            Text(
-                text = "INSTALLIERTE FIXES & DIENSTE",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = SurfaceColors.Accent
-            )
-            Spacer(Modifier.height(8.dp))
+        // Installations-Uebersicht (minimierbar)
+        CollapsibleCard(
+            title = "INSTALLIERTE FIXES & DIENSTE",
+            summary = "$activeFixCount/8 aktiv",
+            summaryColor = if (activeFixCount >= 6) SurfaceColors.Green else SurfaceColors.Yellow,
+            expanded = "fixes" !in collapsedSections,
+            onToggle = { onToggleSection("fixes") }
+        ) {
             StatusBadgeRow("Touch & Kernel", touchOk, "Boot-Standard", diagOk && diag.bootDefault)
             StatusBadgeRow("Marvell & Wake", marvellWakeInstalled, "BT-Audio Fix", diagOk && diag.btAudioFix)
             StatusBadgeRow("Auto-Kühlung", diagOk && diag.autoCoolInstalled, "Auto-Governor", diagOk && diag.autoGovInstalled)
             StatusBadgeRow("Thermald aktiv", diagOk && !thermaldBad, "WLAN PowerSave aus", diagOk && !wifiPsOn)
         }
 
-        // Akku & Ladekontrolle
-        SurfaceCard(
+        // Akku & Ladekontrolle (minimierbar per Tipp auf obere Leiste)
+        CollapsibleCard(
+            title = "AKKU & LADEKONTROLLE",
+            summary = if (diagOk) "${diag.batPct}% · ${if (diag.acOnline) "Netzteil" else "Akku"}" else "—",
+            summaryColor = if (batLow) SurfaceColors.Red else if (batLimitReached) SurfaceColors.Yellow else SurfaceColors.Green,
+            expanded = "battery" !in collapsedSections,
             borderColor = when {
                 batLow -> SurfaceColors.Red
                 batLimitReached -> SurfaceColors.Yellow
                 else -> SurfaceColors.Border
-            }
+            },
+            onToggle = { onToggleSection("battery") }
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("AKKU & LADEKONTROLLE", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
-                Text(
-                    text = if (diagOk) "${diag.batPct}% · ${if (diag.acOnline) "Netzteil" else "Akku"}" else "—",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (batLow) SurfaceColors.Red else if (batLimitReached) SurfaceColors.Yellow else SurfaceColors.Green
-                )
-            }
-            Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = { (diag.batPct.coerceIn(0, 100)) / 100f },
                 modifier = Modifier.fillMaxWidth().height(8.dp),
@@ -276,10 +325,14 @@ fun StatusTab(
             )
         }
 
-        // Touch-Fokus & Einstellungen
-        SurfaceCard {
-            Text("TOUCH-FOKUS & EINSTELLUNGEN", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
-            Spacer(Modifier.height(8.dp))
+        // Touch-Fokus & Einstellungen (minimierbar per Tipp auf obere Leiste)
+        CollapsibleCard(
+            title = "TOUCH-FOKUS & EINSTELLUNGEN",
+            summary = "Stab. ${String.format(Locale.US, "%.2f", touch.stabHundredths / 100.0)} · Akt. ${touch.actThresh}",
+            summaryColor = SurfaceColors.Muted,
+            expanded = "touch" !in collapsedSections,
+            onToggle = { onToggleSection("touch") }
+        ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ActionBtn("Finger (grob)", SurfaceColors.Green, Modifier.weight(1f)) {
                     onTouchChange(touch.copy(actThresh = 18, deactThresh = 14, stabHundredths = 25, sizeMaxTenths = 28, overshootTenths = 10, disableOnPalm = true, disableOnStylus = true))
@@ -336,10 +389,14 @@ fun StatusTab(
             ActionBtn("Auf Surface anwenden", SurfaceColors.Green, Modifier.fillMaxWidth(), onClick = onApplyTouch)
         }
 
-        // Prozessor & Kuehlung
-        SurfaceCard {
-            Text("PROZESSOR & ÜBERHITZUNGSSCHUTZ", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
-            Spacer(Modifier.height(8.dp))
+        // Prozessor & Ueberhitzungsschutz (minimierbar per Tipp auf obere Leiste)
+        CollapsibleCard(
+            title = "PROZESSOR & ÜBERHITZUNGSSCHUTZ",
+            summary = if (diagOk) "${diag.tempC} °C · ${diag.profile.ifBlank { "—" }}" else "—",
+            summaryColor = if (tempHigh) SurfaceColors.Yellow else SurfaceColors.Green,
+            expanded = "cpu" !in collapsedSections,
+            onToggle = { onToggleSection("cpu") }
+        ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val coolActive = diag.profile == "power-saver" && !diag.turboOn
                 ActionBtn(if (coolActive) "✓ Kühl (Turbo aus)" else "Kühl (Turbo aus)", if (coolActive) SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
@@ -387,10 +444,14 @@ fun StatusTab(
             )
         }
 
-        // Verbindungen
-        SurfaceCard {
-            Text("VERBINDUNGEN: WLAN, BLUETOOTH & USB", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
-            Spacer(Modifier.height(6.dp))
+        // Verbindungen (minimierbar)
+        CollapsibleCard(
+            title = "VERBINDUNGEN: WLAN, BT & USB",
+            summary = if (diagOk) diag.ssid.ifBlank { config.host } else "—",
+            summaryColor = SurfaceColors.Muted,
+            expanded = "conn_hw" !in collapsedSections,
+            onToggle = { onToggleSection("conn_hw") }
+        ) {
             InfoRow("WLAN", if (diagOk) diag.ssid.ifBlank { config.host } else "—")
             InfoRow("Bluetooth", if (diagOk) if (diag.btDevs.isNotEmpty()) diag.btDevs.joinToString(", ") else "Keines" else "—")
             InfoRow("USB-Laufwerke", if (diagOk) if (diag.usbDisks.isNotEmpty()) "${diag.usbDisks.size} angeschlossen" else "Keine" else "—")
@@ -411,10 +472,14 @@ fun StatusTab(
             }
         }
 
-        // Fernsteuerung
-        SurfaceCard {
-            Text("SURFACE FERNSTEUERUNG", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Accent)
-            Spacer(Modifier.height(8.dp))
+        // Fernsteuerung (minimierbar)
+        CollapsibleCard(
+            title = "SURFACE FERNSTEUERUNG",
+            summary = if (diagOk && diag.bootDefault) "Boot: Surface" else "",
+            summaryColor = SurfaceColors.Green,
+            expanded = "remote" !in collapsedSections,
+            onToggle = { onToggleSection("remote") }
+        ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ActionBtn(if (diagOk && diag.bootDefault) "✓ Boot: Surface" else "○ Boot: Surface", if (diagOk && diag.bootDefault) SurfaceColors.Green else SurfaceColors.Yellow, Modifier.weight(1f), onClick = onSetBootDefault)
                 ActionBtn("iptsd Neustart", SurfaceColors.Yellow, Modifier.weight(1f), onClick = onRestartIptsd)
@@ -422,17 +487,21 @@ fun StatusTab(
             }
         }
 
-        // Verbindung & SSH Login
-        SurfaceCard {
+        // Verbindung & SSH Login (minimierbar)
+        CollapsibleCard(
+            title = "VERBINDUNG: ${config.connMode}",
+            summary = "${config.user}@${config.host}",
+            summaryColor = if (online) SurfaceColors.Green else SurfaceColors.Muted,
+            expanded = "login" !in collapsedSections,
+            onToggle = { onToggleSection("login") }
+        ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "VERBINDUNG: ${config.connMode} (${config.user}@${config.host}:${config.sshPort})",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SurfaceColors.Accent,
+                    text = "${config.user}@${config.host}:${config.sshPort}",
+                    fontSize = 11.sp,
+                    color = SurfaceColors.Muted,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (diagOk && diag.adbBridge) "✓ ADB-Bridge" else "○ ADB-Bridge",
@@ -610,6 +679,52 @@ fun StatusTab(
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun CollapsibleCard(
+    title: String,
+    summary: String = "",
+    summaryColor: Color = SurfaceColors.Muted,
+    expanded: Boolean,
+    borderColor: Color = SurfaceColors.Border,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    SurfaceCard(borderColor = borderColor) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = (if (expanded) "▾ " else "▸ ") + title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = SurfaceColors.Accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (summary.isNotBlank()) {
+                Text(
+                    text = summary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = summaryColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (expanded) {
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
     }
 }
 

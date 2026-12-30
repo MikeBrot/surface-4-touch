@@ -1,5 +1,6 @@
 package de.mikebrot.surface4touch
 
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
@@ -14,6 +15,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -27,7 +29,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,13 +39,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
+import de.mikebrot.surface4touch.model.AppUpdateInfo
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
 import de.mikebrot.surface4touch.model.DiscoveredHost
@@ -54,13 +53,15 @@ import de.mikebrot.surface4touch.model.MonitorStatus
 import de.mikebrot.surface4touch.model.OmarchyMenuResult
 import de.mikebrot.surface4touch.model.RemoteFileEntry
 import de.mikebrot.surface4touch.model.RemoteFilesResult
+import de.mikebrot.surface4touch.model.ScreenDimensions
 import de.mikebrot.surface4touch.model.TouchSettings
 import de.mikebrot.surface4touch.net.SshManager
+import de.mikebrot.surface4touch.net.UpdateManager
 import de.mikebrot.surface4touch.ui.ActionBtn
 import de.mikebrot.surface4touch.ui.FilesTab
-import de.mikebrot.surface4touch.ui.GameTab
 import de.mikebrot.surface4touch.ui.MenuTab
 import de.mikebrot.surface4touch.ui.PadTab
+import de.mikebrot.surface4touch.ui.RemoteLiveTab
 import de.mikebrot.surface4touch.ui.StatusTab
 import de.mikebrot.surface4touch.ui.SurfaceColors
 import de.mikebrot.surface4touch.ui.SurfaceTouchTheme
@@ -127,6 +128,10 @@ private fun SurfaceTouchApp() {
     var diag by remember { mutableStateOf(DiagData()) }
     var discoveredHosts by remember { mutableStateOf<List<DiscoveredHost>>(emptyList()) }
     var statusMsg by remember { mutableStateOf("Bereit — unter Verbindung SSH-Login eintragen") }
+    var updateInfo by remember { mutableStateOf(AppUpdateInfo()) }
+    var collapsedSections by remember {
+        mutableStateOf(prefs.getStringSet("collapsedSections", emptySet())?.toSet() ?: emptySet())
+    }
 
     var chargeLimit by remember { mutableIntStateOf(prefs.getInt("chargeLimit", 80)) }
     var chargeAlertOn by remember { mutableStateOf(prefs.getBoolean("chargeAlertOn", false)) }
@@ -144,13 +149,21 @@ private fun SurfaceTouchApp() {
     var showPreview by remember { mutableStateOf(false) }
     var previewBytes by remember { mutableStateOf<ByteArray?>(null) }
 
-    // Pad & Game state (1-in-flight anti-backlog)
+    // Pad & integrated Game state (1-in-flight anti-backlog)
+    var padMode by remember { mutableStateOf(prefs.getString("padMode", "pad") ?: "pad") }
     var padEnabled by remember { mutableStateOf(prefs.getBoolean("padEnabled", true)) }
     var padSens by remember { mutableIntStateOf(prefs.getInt("padSens", 4)) }
     var gameSens by remember { mutableIntStateOf(prefs.getInt("gameSens", 4)) }
     var padAccX by remember { mutableFloatStateOf(0f) }
     var padAccY by remember { mutableFloatStateOf(0f) }
     var padSending by remember { mutableStateOf(false) }
+
+    // Remote Live tab state
+    var liveStreaming by remember { mutableStateOf(false) }
+    var liveHighQuality by remember { mutableStateOf(false) }
+    var liveFrameBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var screenDims by remember { mutableStateOf(ScreenDimensions()) }
+    var liveMsg by remember { mutableStateOf("Tippe auf Live AN oder Bild — danach direkt auf den Bildschirm tippen") }
 
     // Files tab state
     var remoteDir by remember { mutableStateOf(prefs.getString("remoteDir", "/home/${config.user}") ?: "/home/${config.user}") }
@@ -160,9 +173,13 @@ private fun SurfaceTouchApp() {
     var fileBusy by remember { mutableStateOf(false) }
     var textEditorEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
     var textEditorContent by remember { mutableStateOf("") }
+    var imagePreviewEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
+    var imagePreviewBytes by remember { mutableStateOf<ByteArray?>(null) }
 
-    // Term & Agent tab state
+    // Vibe Term state
     var agentName by remember { mutableStateOf(prefs.getString("agentName", "agy") ?: "agy") }
+    var vibeMode by remember { mutableStateOf(prefs.getString("vibeMode", "agent") ?: "agent") }
+    var vibePromptDraft by remember { mutableStateOf("") }
     var terminalOutput by remember { mutableStateOf("") }
     var termRunning by remember { mutableStateOf(false) }
 
@@ -220,7 +237,7 @@ private fun SurfaceTouchApp() {
         scope.launch {
             ssh.sendInput(config, "/move", JSONObject().put("dx", mx).put("dy", my))
             padSending = false
-            if (padEnabled && (activeTab == "pad" || activeTab == "game") && (abs(padAccX) >= 2f || abs(padAccY) >= 2f)) {
+            if (padEnabled && activeTab == "pad" && (abs(padAccX) >= 2f || abs(padAccY) >= 2f)) {
                 pumpPadMoves()
             }
         }
@@ -293,6 +310,44 @@ private fun SurfaceTouchApp() {
         }
     }
 
+    // Remote Live continuous stream while on Remote Live tab
+    LaunchedEffect(activeTab, liveStreaming, liveHighQuality, config) {
+        if (activeTab == "live" && hasCredentials(config)) {
+            screenDims = ssh.fetchScreenDimensions(config)
+            if (!liveStreaming && liveFrameBytes == null) {
+                liveMsg = "Lade ersten Frame..."
+                val f = ssh.captureLiveFrame(config, 0.35f, 58)
+                if (f != null) {
+                    liveFrameBytes = f
+                    liveMsg = "Vorschau (${screenDims.width}x${screenDims.height}) · Tippen zum Klicken"
+                }
+            }
+            while (activeTab == "live" && liveStreaming) {
+                val scale = if (liveHighQuality) 0.50f else 0.32f
+                val qual = if (liveHighQuality) 75 else 52
+                val frame = ssh.captureLiveFrame(config, scale, qual)
+                if (frame != null) {
+                    liveFrameBytes = frame
+                    liveMsg = "Live (${screenDims.width}x${screenDims.height}) · Tippen zum Klicken"
+                } else {
+                    liveMsg = "Kein Bild empfangen — SSH/grim prüfen"
+                    delay(1200)
+                }
+                delay(if (liveHighQuality) 350 else 180)
+            }
+        }
+    }
+
+    // Android native speech recognizer for Vibe Term
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                vibePromptDraft = if (vibePromptDraft.isBlank()) spoken else "$vibePromptDraft $spoken"
+            }
+        }
+    }
+
     // File picker: Import SSH Private Key
     val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -354,25 +409,8 @@ private fun SurfaceTouchApp() {
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Top bar with live version badge + 6-Tab Switcher (2 crisp rows of 3)
+        // Top 6-Tab Switcher (2 crisp rows of 3) — Version badge lives only in Status header
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Surface 4 Touch · v$appVersion",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = SurfaceColors.Accent
-                )
-                Text(
-                    text = if (status.online) "${config.connMode} · ${config.host}" else "OFFLINE",
-                    fontSize = 11.sp,
-                    color = if (status.online) SurfaceColors.Green else SurfaceColors.Muted
-                )
-            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ActionBtn("Status", if (activeTab == "status") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
                     activeTab = "status"
@@ -391,14 +429,15 @@ private fun SurfaceTouchApp() {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                ActionBtn("Game", if (activeTab == "game") SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
-                    activeTab = "game"
+                ActionBtn("Remote Live", if (activeTab == "live") SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
+                    activeTab = "live"
+                    liveStreaming = true
                 }
                 ActionBtn("Files", if (activeTab == "files") SurfaceColors.Yellow else SurfaceColors.Muted, Modifier.weight(1f)) {
                     activeTab = "files"
                     refreshFiles(remoteDir)
                 }
-                ActionBtn("Term", if (activeTab == "term") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
+                ActionBtn("Vibe Term", if (activeTab == "term") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
                     activeTab = "term"
                 }
             }
@@ -409,6 +448,8 @@ private fun SurfaceTouchApp() {
             when (activeTab) {
                 "status" -> StatusTab(
                     appVersion = appVersion,
+                    updateInfo = updateInfo,
+                    collapsedSections = collapsedSections,
                     config = config,
                     status = status,
                     diag = diag,
@@ -421,6 +462,36 @@ private fun SurfaceTouchApp() {
                     autoCoolTemp = autoCoolTemp,
                     autoCoolOn = autoCoolOn,
                     autoGovOn = autoGovOn,
+                    onToggleSection = { sectionId ->
+                        val next = if (sectionId in collapsedSections) {
+                            collapsedSections - sectionId
+                        } else {
+                            collapsedSections + sectionId
+                        }
+                        collapsedSections = next
+                        prefs.edit().putStringSet("collapsedSections", next).apply()
+                    },
+                    onUpdateClick = {
+                        scope.launch {
+                            if (updateInfo.hasUpdate && updateInfo.apkUrl.isNotBlank()) {
+                                updateInfo = updateInfo.copy(downloading = true, message = "Lade v${updateInfo.latestVersion} herunter...")
+                                val res = UpdateManager.downloadAndInstallApk(context, updateInfo.apkUrl, updateInfo.latestVersion)
+                                updateInfo = if (res.isSuccess) {
+                                    updateInfo.copy(downloading = false, message = "Installer gestartet für v${updateInfo.latestVersion}")
+                                } else {
+                                    try {
+                                        val web = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.releaseUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(web)
+                                    } catch (_: Throwable) {
+                                    }
+                                    updateInfo.copy(downloading = false, message = "Direkt-Install fehlgeschlagen — GitHub Release geöffnet")
+                                }
+                            } else {
+                                updateInfo = updateInfo.copy(checking = true, message = "Prüfe GitHub Releases...")
+                                updateInfo = UpdateManager.checkLatestRelease(appVersion)
+                            }
+                        }
+                    },
                     onTouchChange = {
                         touch = it
                         saveTouch(prefs, it)
@@ -824,8 +895,14 @@ private fun SurfaceTouchApp() {
                 )
 
                 "pad" -> PadTab(
+                    padMode = padMode,
                     padEnabled = padEnabled,
                     padSens = padSens,
+                    gameSens = gameSens,
+                    onPadModeChange = { nextMode ->
+                        padMode = nextMode
+                        prefs.edit().putString("padMode", nextMode).apply()
+                    },
                     onTogglePad = {
                         padEnabled = !padEnabled
                         padAccX = 0f
@@ -838,6 +915,10 @@ private fun SurfaceTouchApp() {
                     onSensChange = {
                         padSens = it
                         prefs.edit().putInt("padSens", it).apply()
+                    },
+                    onGameSensChange = {
+                        gameSens = it
+                        prefs.edit().putInt("gameSens", it).apply()
                     },
                     onMoveDelta = { dx, dy ->
                         padAccX += dx
@@ -858,32 +939,6 @@ private fun SurfaceTouchApp() {
                     },
                     onKey = { key ->
                         scope.launch { ssh.sendInput(config, "/key", JSONObject().put("key", key)) }
-                    }
-                )
-
-                "game" -> GameTab(
-                    padEnabled = padEnabled,
-                    gameSens = gameSens,
-                    onTogglePad = {
-                        padEnabled = !padEnabled
-                        padAccX = 0f
-                        padAccY = 0f
-                        prefs.edit().putBoolean("padEnabled", padEnabled).apply()
-                        if (!padEnabled) {
-                            scope.launch { ssh.sendInput(config, "/release_all", JSONObject()) }
-                        }
-                    },
-                    onSensChange = {
-                        gameSens = it
-                        prefs.edit().putInt("gameSens", it).apply()
-                    },
-                    onMoveDelta = { dx, dy ->
-                        padAccX += dx
-                        padAccY += dy
-                        pumpPadMoves()
-                    },
-                    onClick = { btn ->
-                        scope.launch { ssh.sendInput(config, "/click", JSONObject().put("button", btn)) }
                     },
                     onMouseBtn = { btn, down ->
                         scope.launch { ssh.sendInput(config, "/btn", JSONObject().put("button", btn).put("down", down)) }
@@ -899,6 +954,62 @@ private fun SurfaceTouchApp() {
                     }
                 )
 
+                "live" -> RemoteLiveTab(
+                    liveStreaming = liveStreaming,
+                    highQuality = liveHighQuality,
+                    frameBytes = liveFrameBytes,
+                    screenDims = screenDims,
+                    liveMsg = liveMsg,
+                    onToggleLive = {
+                        liveStreaming = !liveStreaming
+                        liveMsg = if (liveStreaming) "Live-Stream gestartet..." else "Live-Stream pausiert"
+                    },
+                    onRefreshOnce = {
+                        scope.launch {
+                            liveMsg = "Lade Einzelbild..."
+                            screenDims = ssh.fetchScreenDimensions(config)
+                            val scale = if (liveHighQuality) 0.50f else 0.35f
+                            val qual = if (liveHighQuality) 75 else 58
+                            val f = ssh.captureLiveFrame(config, scale, qual)
+                            if (f != null) {
+                                liveFrameBytes = f
+                                liveMsg = "Aktualisiert (${screenDims.width}x${screenDims.height})"
+                            } else {
+                                liveMsg = "Bild konnte nicht geladen werden"
+                            }
+                        }
+                    },
+                    onToggleQuality = {
+                        liveHighQuality = !liveHighQuality
+                        liveMsg = if (liveHighQuality) "Qualität: Scharf" else "Qualität: Schnell"
+                    },
+                    onTapScreen = { x, y, button ->
+                        scope.launch {
+                            liveMsg = "Klick ($button) bei $x, $y"
+                            ssh.tapAtScreenPoint(config, x, y, button)
+                            if (!liveStreaming) {
+                                delay(220)
+                                ssh.captureLiveFrame(config, if (liveHighQuality) 0.50f else 0.35f, if (liveHighQuality) 75 else 58)?.let {
+                                    liveFrameBytes = it
+                                }
+                            }
+                        }
+                    },
+                    onQuickAction = { act ->
+                        scope.launch {
+                            val ok = ssh.runQuickDesktopAction(config, act)
+                            liveMsg = if (ok) "Aktion ausgeführt: $act" else "Aktion fehlgeschlagen: $act"
+                        }
+                    },
+                    onTypeText = { text, enter ->
+                        scope.launch {
+                            ssh.sendInput(config, "/type", JSONObject().put("text", text))
+                            if (enter) ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
+                            liveMsg = "Eingetippt: $text"
+                        }
+                    }
+                )
+
                 "files" -> FilesTab(
                     filesResult = filesResult,
                     remoteDir = remoteDir,
@@ -908,6 +1019,8 @@ private fun SurfaceTouchApp() {
                     isBusy = fileBusy,
                     textEditorEntry = textEditorEntry,
                     textEditorContent = textEditorContent,
+                    imagePreviewEntry = imagePreviewEntry,
+                    imagePreviewBytes = imagePreviewBytes,
                     onNavigate = { nextDir ->
                         remoteDir = nextDir
                         prefs.edit().putString("remoteDir", nextDir).apply()
@@ -1068,6 +1181,56 @@ private fun SurfaceTouchApp() {
                     onCloseTextEditor = {
                         textEditorEntry = null
                     },
+                    onOpenImagePreview = { entry ->
+                        scope.launch {
+                            fileBusy = true
+                            fileMsg = "Lade Bildvorschau ${entry.name}..."
+                            val res = ssh.downloadRemoteBytes(config, entry.path)
+                            fileBusy = false
+                            if (res.isSuccess) {
+                                imagePreviewBytes = res.getOrNull()
+                                imagePreviewEntry = entry
+                                fileMsg = "Vorschau: ${entry.name}"
+                            } else {
+                                fileMsg = "Vorschau-Fehler: ${res.exceptionOrNull()?.message}"
+                            }
+                        }
+                    },
+                    onCloseImagePreview = {
+                        imagePreviewEntry = null
+                        imagePreviewBytes = null
+                    },
+                    onExtractArchive = { entry ->
+                        scope.launch {
+                            fileBusy = true
+                            fileMsg = "Entpacke ${entry.name}..."
+                            val res = ssh.extractRemoteArchive(config, entry.path, remoteDir)
+                            fileBusy = false
+                            if (res.exitCode == 0) {
+                                fileMsg = "Entpackt: ${entry.name}"
+                                refreshFiles(remoteDir)
+                            } else {
+                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                fileMsg = "Entpacken fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
+                    onCompressItems = { items, zipName ->
+                        scope.launch {
+                            fileBusy = true
+                            fileMsg = "Erstelle ZIP $zipName..."
+                            val res = ssh.compressRemoteEntries(config, items.map { it.path }, remoteDir, zipName)
+                            fileBusy = false
+                            if (res.exitCode == 0) {
+                                val created = res.stdout.trim().ifBlank { zipName }
+                                fileMsg = "ZIP erstellt: $created"
+                                refreshFiles(remoteDir)
+                            } else {
+                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                fileMsg = "ZIP-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
                     onOpenOnSurface = { entry ->
                         scope.launch {
                             fileBusy = true
@@ -1109,10 +1272,64 @@ private fun SurfaceTouchApp() {
                 "term" -> TermTab(
                     terminalOutput = terminalOutput,
                     agentName = agentName,
+                    vibeMode = vibeMode,
+                    promptDraft = vibePromptDraft,
                     isRunning = termRunning,
+                    onPromptDraftChange = { vibePromptDraft = it },
+                    onVibeModeChange = { nextMode ->
+                        vibeMode = nextMode
+                        prefs.edit().putString("vibeMode", nextMode).apply()
+                    },
                     onSelectAgent = {
                         agentName = it
                         prefs.edit().putString("agentName", it).apply()
+                    },
+                    onVoiceInputClick = {
+                        try {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.GERMAN.toLanguageTag())
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Vibe Term Prompt für Omarchy sprechen...")
+                            }
+                            voiceLauncher.launch(intent)
+                        } catch (_: Throwable) {
+                            terminalOutput += "\n[Hinweis] Keine Android-Spracherkennung gefunden.\n"
+                        }
+                    },
+                    onSubmitVibePrompt = { inputText ->
+                        scope.launch {
+                            when (vibeMode) {
+                                "live" -> {
+                                    terminalOutput += "\n[Live -> Omarchy] $inputText\n"
+                                    val okType = ssh.sendInput(config, "/type", JSONObject().put("text", inputText))
+                                    val okRet = ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
+                                    terminalOutput += if (okType && okRet) "✓ Direkt ins aktive Omarchy-Fenster gesendet.\n" else "[Fehler] Input-Daemon nicht erreichbar.\n"
+                                }
+                                "shell" -> {
+                                    termRunning = true
+                                    terminalOutput += "\n$ $inputText\n"
+                                    val res = ssh.exec(config, inputText, timeoutMs = 30000)
+                                    if (res.stdout.isNotBlank()) terminalOutput += res.stdout
+                                    if (res.stderr.isNotBlank()) terminalOutput += "\n[stderr] ${res.stderr}"
+                                    if (res.stdout.isBlank() && res.stderr.isBlank()) terminalOutput += "(Exit ${res.exitCode})\n"
+                                    termRunning = false
+                                }
+                                else -> {
+                                    termRunning = true
+                                    terminalOutput += "\n[$agentName @ Omarchy] $inputText\n"
+                                    val agentCmd = when (agentName) {
+                                        "claude" -> "claude -p ${ssh.shQuote(inputText)}"
+                                        "opencode" -> "opencode run ${ssh.shQuote(inputText)}"
+                                        else -> "agy ${ssh.shQuote(inputText)}"
+                                    }
+                                    val full = "export PATH=\"\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH\"; $agentCmd"
+                                    val res = ssh.exec(config, full, timeoutMs = 120000)
+                                    if (res.stdout.isNotBlank()) terminalOutput += res.stdout + "\n"
+                                    if (res.stderr.isNotBlank()) terminalOutput += "[stderr] ${res.stderr}\n"
+                                    termRunning = false
+                                }
+                            }
+                        }
                     },
                     onRunShellCommand = { cmd ->
                         scope.launch {
@@ -1125,20 +1342,10 @@ private fun SurfaceTouchApp() {
                             termRunning = false
                         }
                     },
-                    onSendAgentPrompt = { prompt ->
+                    onOpenSurfaceTerminal = {
                         scope.launch {
-                            termRunning = true
-                            terminalOutput += "\n[$agentName] $prompt\n"
-                            val agentCmd = when (agentName) {
-                                "claude" -> "claude -p ${ssh.shQuote(prompt)}"
-                                "opencode" -> "opencode run ${ssh.shQuote(prompt)}"
-                                else -> "agy ${ssh.shQuote(prompt)}"
-                            }
-                            val full = "export PATH=\"\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH\"; $agentCmd"
-                            val res = ssh.exec(config, full, timeoutMs = 120000)
-                            if (res.stdout.isNotBlank()) terminalOutput += res.stdout + "\n"
-                            if (res.stderr.isNotBlank()) terminalOutput += "[stderr] ${res.stderr}\n"
-                            termRunning = false
+                            val ok = ssh.runQuickDesktopAction(config, "terminal")
+                            terminalOutput += if (ok) "\n✓ Terminal auf dem Surface geöffnet.\n" else "\n[Fehler] Surface-Terminal konnte nicht geöffnet werden.\n"
                         }
                     },
                     onClearOutput = { terminalOutput = "" }
