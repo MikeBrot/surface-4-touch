@@ -61,6 +61,7 @@ fun StatusTab(
     touch: TouchSettings,
     statusMsg: String,
     discoveredHosts: List<DiscoveredHost>,
+    autoConnectBusy: Boolean,
     chargeLimit: Int,
     chargeAlertOn: Boolean,
     cpuMaxPct: Int,
@@ -69,6 +70,7 @@ fun StatusTab(
     autoGovOn: Boolean,
     onToggleSection: (String) -> Unit,
     onToggleConnection: () -> Unit,
+    onAutoConnect: () -> Unit,
     onUpdateClick: () -> Unit,
     onTouchChange: (TouchSettings) -> Unit,
     onChargeLimitChange: (Int) -> Unit,
@@ -287,6 +289,18 @@ fun StatusTab(
                     color = SurfaceColors.Muted
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            ActionBtn(
+                text = if (autoConnectBusy) "Verbinde automatisch..." else "⚡ Automatisch verbinden",
+                color = when {
+                    autoConnectBusy -> SurfaceColors.Yellow
+                    !connectionEnabled || !online -> SurfaceColors.Green
+                    else -> SurfaceColors.Accent
+                },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !autoConnectBusy,
+                onClick = onAutoConnect
+            )
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -619,6 +633,14 @@ fun StatusTab(
                 )
             }
             Spacer(Modifier.height(8.dp))
+            ActionBtn(
+                text = if (autoConnectBusy) "Verbinde automatisch..." else "⚡ Automatisch verbinden (Kabel & WLAN)",
+                color = if (autoConnectBusy) SurfaceColors.Yellow else SurfaceColors.Green,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !autoConnectBusy,
+                onClick = onAutoConnect
+            )
+            Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ActionBtn(
                     text = if (config.connMode == "WLAN") "● WLAN Suchen" else "WLAN Suchen",

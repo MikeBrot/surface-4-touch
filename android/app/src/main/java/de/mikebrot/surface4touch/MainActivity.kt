@@ -284,12 +284,102 @@ private fun SurfaceTouchApp() {
     var termRunning by remember { mutableStateOf(false) }
 
     var wifiFallbackBusy by remember { mutableStateOf(false) }
+    var autoConnectBusy by remember { mutableStateOf(false) }
 
     fun hasCredentials(c: ConnectionConfig): Boolean =
         (c.useKeyAuth && c.privateKeyPem.isNotBlank()) || (!c.useKeyAuth && c.password.isNotBlank())
 
     fun savedWifiHost(c: ConnectionConfig): String =
         c.wifiHost.takeIf { it.isNotBlank() && it != "127.0.0.1" } ?: "192.168.178.99"
+
+    fun autoConnectBest() {
+        if (autoConnectBusy) return
+        autoConnectBusy = true
+        if (!connectionEnabled) {
+            connectionEnabled = true
+            prefs.edit().putBoolean("connectionEnabled", true).apply()
+        }
+        scope.launch {
+            try {
+                statusMsg = "Verbinde automatisch (prüfe Kabel & WLAN)..."
+                val baseWifi = savedWifiHost(config)
+
+                // 1. Check active ADB cable tunnel first
+                if (ssh.probeAdbTunnel(config.monitorPort)) {
+                    val updated = config.copy(host = "127.0.0.1", sshPort = 2222, connMode = "ADB")
+                    config = updated
+                    saveConfig(prefs, updated)
+                    ssh.disconnect()
+                    val st = ssh.fetchMonitorStatus(updated)
+                    status = st
+                    statusMsg = "Automatisch verbunden (ADB-Kabel · 127.0.0.1)"
+                    if (hasCredentials(updated) && st.online) {
+                        diag = ssh.fetchDiag(updated)
+                    }
+                    return@launch
+                }
+
+                // 2. Check USB tethering
+                val usbIp = ssh.findUsbTetherHost(config.monitorPort)
+                if (usbIp != null) {
+                    val updated = config.copy(host = usbIp, sshPort = 22, connMode = "USB")
+                    config = updated
+                    saveConfig(prefs, updated)
+                    ssh.disconnect()
+                    val st = ssh.fetchMonitorStatus(updated)
+                    status = st
+                    statusMsg = "Automatisch verbunden (USB-Tether · $usbIp)"
+                    if (hasCredentials(updated) && st.online) {
+                        diag = ssh.fetchDiag(updated)
+                    }
+                    return@launch
+                }
+
+                // 3. Direct probe of saved Wi-Fi host (fast path)
+                val directCfg = config.copy(host = baseWifi, wifiHost = baseWifi, sshPort = 22, connMode = "WLAN")
+                val directSt = ssh.fetchMonitorStatus(directCfg)
+                if (directSt.online) {
+                    config = directCfg
+                    saveConfig(prefs, directCfg)
+                    ssh.disconnect()
+                    status = directSt
+                    statusMsg = "Automatisch verbunden (WLAN · $baseWifi)"
+                    if (hasCredentials(directCfg)) {
+                        diag = ssh.fetchDiag(directCfg)
+                    }
+                    return@launch
+                }
+
+                // 4. Full Wi-Fi scan
+                statusMsg = "Suche Surface & Omarchy im WLAN..."
+                val hosts = ssh.scanWifiHosts(baseWifi, config.monitorPort)
+                discoveredHosts = hosts
+                val best = hosts.firstOrNull()
+                if (best != null) {
+                    val updated = config.copy(host = best.ip, wifiHost = best.ip, sshPort = 22, connMode = "WLAN")
+                    config = updated
+                    saveConfig(prefs, updated)
+                    ssh.disconnect()
+                    val st = ssh.fetchMonitorStatus(updated)
+                    status = st
+                    statusMsg = "Automatisch verbunden (WLAN · ${best.name} · ${best.ip})"
+                    if (hasCredentials(updated)) {
+                        diag = ssh.fetchDiag(updated)
+                    }
+                    return@launch
+                }
+
+                // 5. Fallback cleanly to saved Wi-Fi host so app never stays stuck on 127.0.0.1
+                config = directCfg
+                saveConfig(prefs, directCfg)
+                ssh.disconnect()
+                status = directSt
+                statusMsg = "Kein Surface erreichbar (ADB, USB & WLAN geprüft — nutze $baseWifi)"
+            } finally {
+                autoConnectBusy = false
+            }
+        }
+    }
 
     fun switchBackToWifi(reason: String) {
         if (!connectionEnabled || wifiFallbackBusy) return
@@ -834,6 +924,7 @@ private fun SurfaceTouchApp() {
                     touch = touch,
                     statusMsg = statusMsg,
                     discoveredHosts = discoveredHosts,
+                    autoConnectBusy = autoConnectBusy,
                     chargeLimit = chargeLimit,
                     chargeAlertOn = chargeAlertOn,
                     cpuMaxPct = cpuMaxPct,
@@ -851,6 +942,9 @@ private fun SurfaceTouchApp() {
                     },
                     onToggleConnection = {
                         setConnectionEnabled(!connectionEnabled)
+                    },
+                    onAutoConnect = {
+                        autoConnectBest()
                     },
                     onUpdateClick = {
                         scope.launch {
