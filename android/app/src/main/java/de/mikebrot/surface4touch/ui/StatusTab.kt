@@ -1,6 +1,7 @@
 package de.mikebrot.surface4touch.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,9 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -32,7 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -231,12 +233,26 @@ fun StatusTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PowerSettingsNew,
-                                contentDescription = null,
-                                tint = powerColor,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            Canvas(modifier = Modifier.size(14.dp)) {
+                                val sw = size.minDimension * 0.14f
+                                val pad = sw
+                                drawArc(
+                                    color = powerColor,
+                                    startAngle = -52f,
+                                    sweepAngle = 284f,
+                                    useCenter = false,
+                                    topLeft = Offset(pad, pad),
+                                    size = Size(size.width - pad * 2f, size.height - pad * 2f),
+                                    style = Stroke(width = sw, cap = StrokeCap.Round)
+                                )
+                                drawLine(
+                                    color = powerColor,
+                                    start = Offset(size.width / 2f, pad * 0.6f),
+                                    end = Offset(size.width / 2f, size.height * 0.50f),
+                                    strokeWidth = sw,
+                                    cap = StrokeCap.Round
+                                )
+                            }
                             Text(
                                 text = if (connectionEnabled) "AN" else "AUS",
                                 fontSize = 11.sp,

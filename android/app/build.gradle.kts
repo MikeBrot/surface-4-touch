@@ -12,8 +12,8 @@ android {
         applicationId = "de.mikebrot.surface4touch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.0.9"
+        versionCode = 17
+        versionName = "2.1.0"
     }
 
     signingConfigs {
@@ -31,7 +31,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -77,7 +78,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     // Modern JSch fork with Ed25519 + SFTP + BouncyCastle for Android API 26+
