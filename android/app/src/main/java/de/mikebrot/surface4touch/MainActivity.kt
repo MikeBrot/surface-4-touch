@@ -247,6 +247,7 @@ private fun SurfaceTouchApp() {
     var padMode by remember { mutableStateOf(prefs.getString("padMode", "pad") ?: "pad") }
     var padEnabled by remember { mutableStateOf(prefs.getBoolean("padEnabled", true)) }
     var padSens by remember { mutableIntStateOf(prefs.getInt("padSens", 4)) }
+    var magicSens by remember { mutableIntStateOf(prefs.getInt("magicSens", 4)) }
     var gameSens by remember { mutableIntStateOf(prefs.getInt("gameSens", 4)) }
     var padAccX by remember { mutableFloatStateOf(0f) }
     var padAccY by remember { mutableFloatStateOf(0f) }
@@ -1556,6 +1557,7 @@ private fun SurfaceTouchApp() {
                     padMode = padMode,
                     padEnabled = padEnabled,
                     padSens = padSens,
+                    magicSens = magicSens,
                     gameSens = gameSens,
                     onPadModeChange = { nextMode ->
                         padMode = nextMode
@@ -1573,6 +1575,10 @@ private fun SurfaceTouchApp() {
                     onSensChange = {
                         padSens = it
                         prefs.edit().putInt("padSens", it).apply()
+                    },
+                    onMagicSensChange = {
+                        magicSens = it
+                        prefs.edit().putInt("magicSens", it).apply()
                     },
                     onGameSensChange = {
                         gameSens = it

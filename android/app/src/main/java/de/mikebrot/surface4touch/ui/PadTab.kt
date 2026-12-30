@@ -34,10 +34,12 @@ fun PadTab(
     padMode: String,
     padEnabled: Boolean,
     padSens: Int,
+    magicSens: Int,
     gameSens: Int,
     onPadModeChange: (String) -> Unit,
     onTogglePad: () -> Unit,
     onSensChange: (Int) -> Unit,
+    onMagicSensChange: (Int) -> Unit,
     onGameSensChange: (Int) -> Unit,
     onMoveDelta: (Float, Float) -> Unit,
     onClick: (String) -> Unit,
@@ -52,23 +54,43 @@ fun PadTab(
     var kbText by remember { mutableStateOf("") }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Integrated Touchpad / Game Mode Switch
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Integrated Touchpad / Magic Mouse / Game Mode Switch
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             ActionBtn(
-                text = if (padMode == "pad") "● Touchpad & Tastatur" else "Touchpad & Tastatur",
+                text = if (padMode == "pad") "● Touchpad" else "Touchpad",
                 color = if (padMode == "pad") SurfaceColors.Accent else SurfaceColors.Muted,
                 modifier = Modifier.weight(1f),
                 onClick = { onPadModeChange("pad") }
             )
             ActionBtn(
-                text = if (padMode == "game") "● Game Controller" else "Game Controller",
+                text = if (padMode == "magic") "● Magic Mouse" else "Magic Mouse",
+                color = if (padMode == "magic") SurfaceColors.Yellow else SurfaceColors.Muted,
+                modifier = Modifier.weight(1.15f),
+                onClick = { onPadModeChange("magic") }
+            )
+            ActionBtn(
+                text = if (padMode == "game") "● Game" else "Game",
                 color = if (padMode == "game") SurfaceColors.Green else SurfaceColors.Muted,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(0.9f),
                 onClick = { onPadModeChange("game") }
             )
         }
 
-        if (padMode == "game") {
+        if (padMode == "magic") {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                MagicMouseTab(
+                    padEnabled = padEnabled,
+                    magicSens = magicSens,
+                    onTogglePad = onTogglePad,
+                    onSensChange = onMagicSensChange,
+                    onMoveDelta = onMoveDelta,
+                    onClick = onClick,
+                    onScroll = onScroll,
+                    onKey = onKey,
+                    onMouseBtn = onMouseBtn
+                )
+            }
+        } else if (padMode == "game") {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 GameTab(
                     padEnabled = padEnabled,
