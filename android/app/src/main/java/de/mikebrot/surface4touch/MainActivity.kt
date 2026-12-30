@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -69,6 +70,7 @@ import de.mikebrot.surface4touch.model.TouchSettings
 import de.mikebrot.surface4touch.net.AudioStreamManager
 import de.mikebrot.surface4touch.net.LocalFileManager
 import de.mikebrot.surface4touch.net.SshManager
+import de.mikebrot.surface4touch.net.SurfaceBackgroundService
 import de.mikebrot.surface4touch.net.UpdateManager
 import de.mikebrot.surface4touch.ui.ActionBtn
 import de.mikebrot.surface4touch.ui.FilesTab
@@ -179,17 +181,30 @@ private fun SurfaceTouchApp() {
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            audioStream.stop()
-            ssh.disconnect()
-        }
-    }
-
     var config by remember { mutableStateOf(loadConfig(prefs)) }
     var connectionEnabled by remember { mutableStateOf(prefs.getBoolean("connectionEnabled", true)) }
+    var backgroundModeEnabled by remember { mutableStateOf(prefs.getBoolean("backgroundModeEnabled", true)) }
+    var batteryUnrestricted by remember {
+        mutableStateOf(
+            (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true
+        )
+    }
     var touch by remember { mutableStateOf(loadTouch(prefs)) }
     var activeTab by remember { mutableStateOf("status") }
+
+    DisposableEffect(Unit) {
+        SurfaceBackgroundService.onUserStopped = {
+            backgroundModeEnabled = false
+            prefs.edit().putBoolean("backgroundModeEnabled", false).apply()
+        }
+        onDispose {
+            SurfaceBackgroundService.onUserStopped = null
+            audioStream.stop()
+            ssh.disconnect()
+            SurfaceBackgroundService.stop(context)
+        }
+    }
 
     var status by remember { mutableStateOf(MonitorStatus()) }
     var diag by remember { mutableStateOf(DiagData()) }
@@ -549,6 +564,8 @@ private fun SurfaceTouchApp() {
                     val volsNow = LocalFileManager.listLocalVolumes(context)
                     hasLocalStoragePerm = permNow
                     localVolumes = volsNow
+                    batteryUnrestricted = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                        ?.isIgnoringBatteryOptimizations(context.packageName) == true
                     if (activeTab == "files" && !activeVolume.isRemote) {
                         refreshFiles(currentFileDir, activeVolume)
                     }
@@ -640,6 +657,20 @@ private fun SurfaceTouchApp() {
                 } catch (_: Throwable) {
                 }
             }
+        }
+    }
+
+    // Keep Android Foreground Service running while backgroundModeEnabled & connectionEnabled
+    LaunchedEffect(connectionEnabled, backgroundModeEnabled, status.online, status.hostname, config.host, config.connMode) {
+        if (connectionEnabled && backgroundModeEnabled) {
+            val label = if (status.online) {
+                "Verbunden mit ${status.hostname.ifBlank { config.host }} (${config.connMode})"
+            } else {
+                "Hintergrundbetrieb aktiv (${config.connMode} · ${config.host})"
+            }
+            SurfaceBackgroundService.startOrUpdate(context, label)
+        } else {
+            SurfaceBackgroundService.stop(context)
         }
     }
 
@@ -925,6 +956,8 @@ private fun SurfaceTouchApp() {
                     statusMsg = statusMsg,
                     discoveredHosts = discoveredHosts,
                     autoConnectBusy = autoConnectBusy,
+                    backgroundModeEnabled = backgroundModeEnabled,
+                    batteryUnrestricted = batteryUnrestricted,
                     chargeLimit = chargeLimit,
                     chargeAlertOn = chargeAlertOn,
                     cpuMaxPct = cpuMaxPct,
@@ -957,6 +990,7 @@ private fun SurfaceTouchApp() {
                                     version = updateInfo.latestVersion,
                                     onBeforeExit = {
                                         audioStream.stop()
+                                        SurfaceBackgroundService.stop(context)
                                         audioMsg = ""
                                         authPrompt = null
                                         liveFrameBytes = null
@@ -1209,6 +1243,44 @@ private fun SurfaceTouchApp() {
                         config = updated
                         saveConfig(prefs, updated)
                         statusMsg = if (updated.autoCableConnect) "Auto-Verbindung bei USB-Kabel aktiviert" else "Auto-Verbindung bei USB-Kabel deaktiviert"
+                    },
+                    onToggleBackgroundMode = {
+                        val next = !backgroundModeEnabled
+                        backgroundModeEnabled = next
+                        prefs.edit().putBoolean("backgroundModeEnabled", next).apply()
+                        if (!next) {
+                            SurfaceBackgroundService.stop(context)
+                            statusMsg = "Hintergrundbetrieb deaktiviert"
+                        } else {
+                            statusMsg = "Hintergrundbetrieb aktiviert (Vordergrund-Dienst + WakeLock)"
+                        }
+                    },
+                    onRequestBatteryUnrestricted = {
+                        try {
+                            val reqIntent = Intent(
+                                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:${context.packageName}")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(reqIntent)
+                        } catch (_: Throwable) {
+                            try {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            } catch (_: Throwable) {
+                                try {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:${context.packageName}")
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                } catch (_: Throwable) {
+                                    statusMsg = "Akku-Einstellungen konnten nicht geöffnet werden"
+                                }
+                            }
+                        }
                     },
                     onAdbPair = { addr, code ->
                         scope.launch {

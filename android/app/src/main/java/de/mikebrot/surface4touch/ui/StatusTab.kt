@@ -62,6 +62,8 @@ fun StatusTab(
     statusMsg: String,
     discoveredHosts: List<DiscoveredHost>,
     autoConnectBusy: Boolean,
+    backgroundModeEnabled: Boolean,
+    batteryUnrestricted: Boolean,
     chargeLimit: Int,
     chargeAlertOn: Boolean,
     cpuMaxPct: Int,
@@ -98,6 +100,8 @@ fun StatusTab(
     onScanUsbTether: () -> Unit,
     onSwitchAdbCable: () -> Unit,
     onToggleAutoCable: () -> Unit,
+    onToggleBackgroundMode: () -> Unit,
+    onRequestBatteryUnrestricted: () -> Unit,
     onAdbPair: (String, String) -> Unit,
     onAdbConnect: (String) -> Unit,
     onInstallAdbBridge: () -> Unit,
@@ -678,6 +682,21 @@ fun StatusTab(
                         onClick = { onSelectDiscoveredHost(dh) }
                     )
                 }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ActionBtn(
+                    text = if (backgroundModeEnabled) "Hintergrund: AN" else "Hintergrund: AUS",
+                    color = if (backgroundModeEnabled) SurfaceColors.Green else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = onToggleBackgroundMode
+                )
+                ActionBtn(
+                    text = if (batteryUnrestricted) "✓ Akku: Frei" else "Akku-Freigabe öffnen",
+                    color = if (batteryUnrestricted) SurfaceColors.Green else SurfaceColors.Yellow,
+                    modifier = Modifier.weight(1f),
+                    onClick = onRequestBatteryUnrestricted
+                )
             }
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
