@@ -37,12 +37,14 @@ import androidx.compose.ui.unit.sp
 fun TermTab(
     terminalOutput: String,
     agentName: String,
+    agentTarget: String,
     vibeMode: String,
     promptDraft: String,
     isRunning: Boolean,
     onPromptDraftChange: (String) -> Unit,
     onVibeModeChange: (String) -> Unit,
     onSelectAgent: (String) -> Unit,
+    onAgentTargetChange: (String) -> Unit,
     onVoiceInputClick: () -> Unit,
     onSubmitVibePrompt: (String) -> Unit,
     onRunShellCommand: (String) -> Unit,
@@ -55,10 +57,16 @@ fun TermTab(
         scrollState.animateScrollTo(scrollState.maxValue)
     }
 
+    val agentLabel = when (agentName) {
+        "claude" -> "Claude"
+        "opencode" -> "OpenCode"
+        else -> "Antigravity"
+    }
+
     val modeLabel = when (vibeMode) {
         "live" -> "Live auf Omarchy"
         "shell" -> "SSH-Shell"
-        else -> "KI-Agent ($agentName)"
+        else -> "$agentLabel · ${if (agentTarget == "surface") "Surface" else "App"}"
     }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -100,12 +108,27 @@ fun TermTab(
                     ActionBtn("Claude", if (agentName == "claude") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { onSelectAgent("claude") }
                     ActionBtn("OpenCode", if (agentName == "opencode") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) { onSelectAgent("opencode") }
                 }
+                Spacer(Modifier.height(5.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionBtn(
+                        text = if (agentTarget == "surface") "● Auf Surface öffnen" else "Auf Surface öffnen",
+                        color = if (agentTarget == "surface") SurfaceColors.Green else SurfaceColors.Muted,
+                        modifier = Modifier.weight(1f)
+                    ) { onAgentTargetChange("surface") }
+                    ActionBtn(
+                        text = if (agentTarget == "app") "● Antwort in App" else "Antwort in App",
+                        color = if (agentTarget == "app") SurfaceColors.Accent else SurfaceColors.Muted,
+                        modifier = Modifier.weight(1f)
+                    ) { onAgentTargetChange("app") }
+                }
             }
             Spacer(Modifier.height(6.dp))
-            val placeholder = when (vibeMode) {
-                "live" -> "Prompt live ins aktive Omarchy-Fenster..."
-                "shell" -> "SSH-Befehl auf Omarchy ausführen..."
-                else -> "Prompt an $agentName auf Omarchy Linux..."
+            val canLaunchEmptySurfaceCli = vibeMode == "agent" && agentTarget == "surface"
+            val placeholder = when {
+                vibeMode == "live" -> "Prompt live ins aktive Omarchy-Fenster..."
+                vibeMode == "shell" -> "SSH-Befehl auf Omarchy ausführen..."
+                agentTarget == "surface" -> "$agentLabel CLI auf Surface öffnen (Prompt optional)..."
+                else -> "Prompt an $agentLabel (Antwort in App)..."
             }
             Row(
                 Modifier.fillMaxWidth(),
@@ -119,7 +142,7 @@ fun TermTab(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = {
-                        if (promptDraft.isNotBlank() && !isRunning) {
+                        if (!isRunning && (promptDraft.isNotBlank() || canLaunchEmptySurfaceCli)) {
                             val text = promptDraft.trim()
                             onPromptDraftChange("")
                             onSubmitVibePrompt(text)
@@ -137,9 +160,13 @@ fun TermTab(
                     onClick = onVoiceInputClick
                 )
                 ActionBtn(
-                    text = if (isRunning) "..." else "Senden",
+                    text = when {
+                        isRunning -> "..."
+                        canLaunchEmptySurfaceCli && promptDraft.isBlank() -> "Öffnen"
+                        else -> "Senden"
+                    },
                     color = SurfaceColors.Green,
-                    enabled = !isRunning && promptDraft.isNotBlank(),
+                    enabled = !isRunning && (promptDraft.isNotBlank() || canLaunchEmptySurfaceCli),
                     modifier = Modifier.semantics { contentDescription = "Vibe Term Senden" }
                 ) {
                     val text = promptDraft.trim()

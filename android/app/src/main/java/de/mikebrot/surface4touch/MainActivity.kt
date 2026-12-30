@@ -202,6 +202,7 @@ private fun SurfaceTouchApp() {
 
     // Vibe Term state
     var agentName by remember { mutableStateOf(prefs.getString("agentName", "agy") ?: "agy") }
+    var agentTarget by remember { mutableStateOf(prefs.getString("agentTarget", "surface") ?: "surface") }
     var vibeMode by remember { mutableStateOf(prefs.getString("vibeMode", "agent") ?: "agent") }
     var vibePromptDraft by remember { mutableStateOf("") }
     var terminalOutput by remember { mutableStateOf("") }
@@ -669,16 +670,33 @@ private fun SurfaceTouchApp() {
                         scope.launch {
                             if (updateInfo.hasUpdate && updateInfo.apkUrl.isNotBlank()) {
                                 updateInfo = updateInfo.copy(downloading = true, message = "Lade v${updateInfo.latestVersion} herunter...")
-                                val res = UpdateManager.downloadAndInstallApk(context, updateInfo.apkUrl, updateInfo.latestVersion)
-                                updateInfo = if (res.isSuccess) {
-                                    updateInfo.copy(downloading = false, message = "Installer gestartet für v${updateInfo.latestVersion}")
-                                } else {
-                                    try {
-                                        val web = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.releaseUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(web)
-                                    } catch (_: Throwable) {
+                                val res = UpdateManager.downloadAndInstallApk(
+                                    context = context,
+                                    activity = activity,
+                                    apkUrl = updateInfo.apkUrl,
+                                    version = updateInfo.latestVersion,
+                                    onBeforeExit = {
+                                        audioStream.stop()
+                                        audioMsg = ""
+                                        authPrompt = null
+                                        liveFrameBytes = null
+                                        ssh.disconnect()
                                     }
-                                    updateInfo.copy(downloading = false, message = "Direkt-Install fehlgeschlagen — GitHub Release geöffnet")
+                                )
+                                updateInfo = if (res.isSuccess) {
+                                    updateInfo.copy(downloading = false, message = "App wird für Update v${updateInfo.latestVersion} beendet...")
+                                } else {
+                                    val err = res.exceptionOrNull()?.message.orEmpty()
+                                    if (err.contains("Unbekannte Apps", ignoreCase = true)) {
+                                        updateInfo.copy(downloading = false, message = err)
+                                    } else {
+                                        try {
+                                            val web = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.releaseUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            context.startActivity(web)
+                                        } catch (_: Throwable) {
+                                        }
+                                        updateInfo.copy(downloading = false, message = "Direkt-Install fehlgeschlagen — GitHub Release geöffnet")
+                                    }
                                 }
                             } else {
                                 updateInfo = updateInfo.copy(checking = true, message = "Prüfe GitHub Releases...")
@@ -1264,33 +1282,49 @@ private fun SurfaceTouchApp() {
                         }
                     },
                     onVibeSubmit = { text ->
-                        scope.launch {
-                            when (liveVibeTarget) {
-                                "agy" -> {
-                                    liveVibeRunning = true
-                                    liveVibeOutput = "Antigravity arbeitet..."
-                                    terminalOutput += "\n[agy @ Live] $text\n"
-                                    val full = "export PATH=\"\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH\"; agy ${ssh.shQuote(text)}"
-                                    val res = ssh.exec(config, full, timeoutMs = 120000)
-                                    val combined = (res.stdout.ifBlank { res.stderr }).trim()
-                                    if (combined.isNotBlank()) terminalOutput += "$combined\n"
-                                    liveVibeOutput = combined.lines().lastOrNull()?.take(140) ?: "Antigravity fertig (Exit ${res.exitCode})"
-                                    liveVibeRunning = false
-                                }
-                                "ssh" -> {
-                                    liveVibeRunning = true
-                                    liveVibeOutput = "Führe Befehl aus..."
-                                    terminalOutput += "\n$ $text\n"
-                                    val res = ssh.exec(config, text, timeoutMs = 30000)
-                                    val combined = (res.stdout.ifBlank { res.stderr }).trim()
-                                    if (combined.isNotBlank()) terminalOutput += "$combined\n"
-                                    liveVibeOutput = combined.lines().lastOrNull()?.take(140) ?: "Fertig (Exit ${res.exitCode})"
-                                    liveVibeRunning = false
-                                }
-                                else -> {
-                                    ssh.sendInput(config, "/type", JSONObject().put("text", text))
-                                    ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
-                                    liveVibeOutput = "Eingetippt: $text"
+                        if (!connectionEnabled) {
+                            liveVibeOutput = "Verbindung & Streaming sind ausgeschaltet"
+                        } else {
+                            scope.launch {
+                                when (liveVibeTarget) {
+                                    "agy" -> {
+                                        liveVibeRunning = true
+                                        if (agentTarget == "surface") {
+                                            liveVibeOutput = "Öffne Antigravity CLI auf Surface..."
+                                            terminalOutput += "\n[agy CLI @ Surface] $text\n"
+                                            val res = ssh.launchAgentCliOnSurface(config, "agy", text)
+                                            liveVibeOutput = if (res.exitCode == 0) {
+                                                "Antigravity CLI auf Surface geöffnet"
+                                            } else {
+                                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                                "Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                            }
+                                        } else {
+                                            liveVibeOutput = "Antigravity arbeitet..."
+                                            terminalOutput += "\n[agy @ Live] $text\n"
+                                            val full = "export PATH=\"\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH\"; agy -p ${ssh.shQuote(text)}"
+                                            val res = ssh.exec(config, full, timeoutMs = 120000)
+                                            val combined = (res.stdout.ifBlank { res.stderr }).trim()
+                                            if (combined.isNotBlank()) terminalOutput += "$combined\n"
+                                            liveVibeOutput = combined.lines().lastOrNull()?.take(140) ?: "Antigravity fertig (Exit ${res.exitCode})"
+                                        }
+                                        liveVibeRunning = false
+                                    }
+                                    "ssh" -> {
+                                        liveVibeRunning = true
+                                        liveVibeOutput = "Führe Befehl aus..."
+                                        terminalOutput += "\n$ $text\n"
+                                        val res = ssh.exec(config, text, timeoutMs = 30000)
+                                        val combined = (res.stdout.ifBlank { res.stderr }).trim()
+                                        if (combined.isNotBlank()) terminalOutput += "$combined\n"
+                                        liveVibeOutput = combined.lines().lastOrNull()?.take(140) ?: "Fertig (Exit ${res.exitCode})"
+                                        liveVibeRunning = false
+                                    }
+                                    else -> {
+                                        ssh.sendInput(config, "/type", JSONObject().put("text", text))
+                                        ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
+                                        liveVibeOutput = "Eingetippt: $text"
+                                    }
                                 }
                             }
                         }
@@ -1593,6 +1627,7 @@ private fun SurfaceTouchApp() {
                 "term" -> TermTab(
                     terminalOutput = terminalOutput,
                     agentName = agentName,
+                    agentTarget = agentTarget,
                     vibeMode = vibeMode,
                     promptDraft = vibePromptDraft,
                     isRunning = termRunning,
@@ -1604,6 +1639,10 @@ private fun SurfaceTouchApp() {
                     onSelectAgent = {
                         agentName = it
                         prefs.edit().putString("agentName", it).apply()
+                    },
+                    onAgentTargetChange = { nextTarget ->
+                        agentTarget = nextTarget
+                        prefs.edit().putString("agentTarget", nextTarget).apply()
                     },
                     onVoiceInputClick = {
                         voiceDestination = "term"
@@ -1619,55 +1658,86 @@ private fun SurfaceTouchApp() {
                         }
                     },
                     onSubmitVibePrompt = { inputText ->
-                        scope.launch {
-                            when (vibeMode) {
-                                "live" -> {
-                                    terminalOutput += "\n[Live -> Omarchy] $inputText\n"
-                                    val okType = ssh.sendInput(config, "/type", JSONObject().put("text", inputText))
-                                    val okRet = ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
-                                    terminalOutput += if (okType && okRet) "✓ Direkt ins aktive Omarchy-Fenster gesendet.\n" else "[Fehler] Input-Daemon nicht erreichbar.\n"
-                                }
-                                "shell" -> {
-                                    termRunning = true
-                                    terminalOutput += "\n$ $inputText\n"
-                                    val res = ssh.exec(config, inputText, timeoutMs = 30000)
-                                    if (res.stdout.isNotBlank()) terminalOutput += res.stdout
-                                    if (res.stderr.isNotBlank()) terminalOutput += "\n[stderr] ${res.stderr}"
-                                    if (res.stdout.isBlank() && res.stderr.isBlank()) terminalOutput += "(Exit ${res.exitCode})\n"
-                                    termRunning = false
-                                }
-                                else -> {
-                                    termRunning = true
-                                    terminalOutput += "\n[$agentName @ Omarchy] $inputText\n"
-                                    val agentCmd = when (agentName) {
-                                        "claude" -> "claude -p ${ssh.shQuote(inputText)}"
-                                        "opencode" -> "opencode run ${ssh.shQuote(inputText)}"
-                                        else -> "agy ${ssh.shQuote(inputText)}"
+                        if (!connectionEnabled) {
+                            terminalOutput += "\n[Hinweis] Verbindung & Streaming sind ausgeschaltet (im Status-Tab einschalten).\n"
+                        } else {
+                            scope.launch {
+                                when (vibeMode) {
+                                    "live" -> {
+                                        terminalOutput += "\n[Live -> Omarchy] $inputText\n"
+                                        val okType = ssh.sendInput(config, "/type", JSONObject().put("text", inputText))
+                                        val okRet = ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
+                                        terminalOutput += if (okType && okRet) "✓ Direkt ins aktive Omarchy-Fenster gesendet.\n" else "[Fehler] Input-Daemon nicht erreichbar.\n"
                                     }
-                                    val full = "export PATH=\"\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH\"; $agentCmd"
-                                    val res = ssh.exec(config, full, timeoutMs = 120000)
-                                    if (res.stdout.isNotBlank()) terminalOutput += res.stdout + "\n"
-                                    if (res.stderr.isNotBlank()) terminalOutput += "[stderr] ${res.stderr}\n"
-                                    termRunning = false
+                                    "shell" -> {
+                                        termRunning = true
+                                        terminalOutput += "\n$ $inputText\n"
+                                        val res = ssh.exec(config, inputText, timeoutMs = 30000)
+                                        if (res.stdout.isNotBlank()) terminalOutput += res.stdout
+                                        if (res.stderr.isNotBlank()) terminalOutput += "\n[stderr] ${res.stderr}"
+                                        if (res.stdout.isBlank() && res.stderr.isBlank()) terminalOutput += "(Exit ${res.exitCode})\n"
+                                        termRunning = false
+                                    }
+                                    else -> {
+                                        termRunning = true
+                                        if (agentTarget == "surface") {
+                                            val label = when (agentName) {
+                                                "claude" -> "Claude CLI"
+                                                "opencode" -> "OpenCode CLI"
+                                                else -> "Antigravity CLI"
+                                            }
+                                            terminalOutput += if (inputText.isNotBlank()) {
+                                                "\n[$label @ Surface] $inputText\n"
+                                            } else {
+                                                "\n[$label @ Surface] Öffne interaktives Terminal...\n"
+                                            }
+                                            val res = ssh.launchAgentCliOnSurface(config, agentName, inputText)
+                                            terminalOutput += if (res.exitCode == 0) {
+                                                "✓ $label im Terminal auf dem Surface geöffnet.\n"
+                                            } else {
+                                                "[Fehler] ${(res.stderr.ifBlank { res.stdout }).trim().ifBlank { "Exit ${res.exitCode}" }}\n"
+                                            }
+                                        } else {
+                                            terminalOutput += "\n[$agentName @ Omarchy] $inputText\n"
+                                            val agentCmd = when (agentName) {
+                                                "claude" -> "claude -p ${ssh.shQuote(inputText)}"
+                                                "opencode" -> "opencode run ${ssh.shQuote(inputText)}"
+                                                else -> "agy -p ${ssh.shQuote(inputText)}"
+                                            }
+                                            val full = "export PATH=\"\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH\"; $agentCmd"
+                                            val res = ssh.exec(config, full, timeoutMs = 120000)
+                                            if (res.stdout.isNotBlank()) terminalOutput += res.stdout + "\n"
+                                            if (res.stderr.isNotBlank()) terminalOutput += "[stderr] ${res.stderr}\n"
+                                        }
+                                        termRunning = false
+                                    }
                                 }
                             }
                         }
                     },
                     onRunShellCommand = { cmd ->
-                        scope.launch {
-                            termRunning = true
-                            terminalOutput += "\n$ $cmd\n"
-                            val res = ssh.exec(config, cmd, timeoutMs = 30000)
-                            if (res.stdout.isNotBlank()) terminalOutput += res.stdout
-                            if (res.stderr.isNotBlank()) terminalOutput += "\n[stderr] ${res.stderr}"
-                            if (res.stdout.isBlank() && res.stderr.isBlank()) terminalOutput += "(Exit ${res.exitCode})\n"
-                            termRunning = false
+                        if (!connectionEnabled) {
+                            terminalOutput += "\n[Hinweis] Verbindung & Streaming sind ausgeschaltet (im Status-Tab einschalten).\n"
+                        } else {
+                            scope.launch {
+                                termRunning = true
+                                terminalOutput += "\n$ $cmd\n"
+                                val res = ssh.exec(config, cmd, timeoutMs = 30000)
+                                if (res.stdout.isNotBlank()) terminalOutput += res.stdout
+                                if (res.stderr.isNotBlank()) terminalOutput += "\n[stderr] ${res.stderr}"
+                                if (res.stdout.isBlank() && res.stderr.isBlank()) terminalOutput += "(Exit ${res.exitCode})\n"
+                                termRunning = false
+                            }
                         }
                     },
                     onOpenSurfaceTerminal = {
-                        scope.launch {
-                            val ok = ssh.runQuickDesktopAction(config, "terminal")
-                            terminalOutput += if (ok) "\n✓ Terminal auf dem Surface geöffnet.\n" else "\n[Fehler] Surface-Terminal konnte nicht geöffnet werden.\n"
+                        if (!connectionEnabled) {
+                            terminalOutput += "\n[Hinweis] Verbindung & Streaming sind ausgeschaltet (im Status-Tab einschalten).\n"
+                        } else {
+                            scope.launch {
+                                val ok = ssh.runQuickDesktopAction(config, "terminal")
+                                terminalOutput += if (ok) "\n✓ Terminal auf dem Surface geöffnet.\n" else "\n[Fehler] Surface-Terminal konnte nicht geöffnet werden.\n"
+                            }
                         }
                     },
                     onClearOutput = { terminalOutput = "" }

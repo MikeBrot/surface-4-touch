@@ -676,6 +676,78 @@ except Exception:
         return exec(cfg, "$ENV_PREFIX $inner", timeoutMs = 5000).exitCode == 0
     }
 
+    suspend fun launchAgentCliOnSurface(
+        cfg: ConnectionConfig,
+        agentName: String,
+        prompt: String
+    ): ExecResult {
+        val safeAgent = when (agentName) {
+            "claude", "opencode" -> agentName
+            else -> "agy"
+        }
+        val runBody = when (safeAgent) {
+            "claude" -> """
+                if ! command -v claude >/dev/null 2>&1; then
+                  echo "claude CLI nicht gefunden."
+                elif [ -n "${'$'}PROMPT" ]; then
+                  claude "${'$'}PROMPT"
+                else
+                  claude
+                fi
+            """.trimIndent()
+            "opencode" -> """
+                if ! command -v opencode >/dev/null 2>&1; then
+                  echo "opencode CLI nicht gefunden."
+                elif [ -n "${'$'}PROMPT" ]; then
+                  opencode --prompt "${'$'}PROMPT"
+                else
+                  opencode
+                fi
+            """.trimIndent()
+            else -> """
+                if ! command -v agy >/dev/null 2>&1; then
+                  echo "Antigravity CLI (agy) nicht gefunden."
+                elif [ -n "${'$'}PROMPT" ]; then
+                  agy -i "${'$'}PROMPT"
+                else
+                  agy
+                fi
+            """.trimIndent()
+        }
+        val innerScript = """
+            export PATH="${'$'}HOME/.local/state/omarchy/agent-accounts/bin:${'$'}HOME/.local/share/mise/shims:${'$'}HOME/.local/bin:${'$'}PATH"
+            PROMPT=${'$'}(cat "${'$'}1" 2>/dev/null || true)
+            rm -f "${'$'}1"
+            $runBody
+            exec "${'$'}{SHELL:-bash}"
+        """.trimIndent()
+        val script = """
+            $ENV_PREFIX
+            PFILE=${'$'}(mktemp /tmp/surface4touch-agent.XXXXXX)
+            cat > "${'$'}PFILE"
+            launch_term() {
+              if command -v xdg-terminal-exec >/dev/null 2>&1; then
+                setsid nohup xdg-terminal-exec "${'$'}@" >/dev/null 2>&1 </dev/null &
+              elif command -v ghostty >/dev/null 2>&1; then
+                setsid nohup ghostty -e "${'$'}@" >/dev/null 2>&1 </dev/null &
+              elif command -v alacritty >/dev/null 2>&1; then
+                setsid nohup alacritty -e "${'$'}@" >/dev/null 2>&1 </dev/null &
+              elif command -v kitty >/dev/null 2>&1; then
+                setsid nohup kitty "${'$'}@" >/dev/null 2>&1 </dev/null &
+              elif command -v foot >/dev/null 2>&1; then
+                setsid nohup foot "${'$'}@" >/dev/null 2>&1 </dev/null &
+              else
+                echo "Kein Terminal-Emulator auf dem Surface gefunden" >&2
+                rm -f "${'$'}PFILE"
+                return 1
+              fi
+            }
+            launch_term bash -lc ${shQuote(innerScript)} _ "${'$'}PFILE"
+            sleep 0.15
+        """.trimIndent()
+        return exec(cfg, script, stdin = prompt.trim(), timeoutMs = 10000)
+    }
+
     suspend fun downloadRemoteBytes(
         cfg: ConnectionConfig,
         remotePath: String,
