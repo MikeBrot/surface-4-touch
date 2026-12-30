@@ -243,17 +243,17 @@ class LocalAgentBridge(private val context: Context) {
                         .put("host", cfg.host)
                         .put("user", cfg.user)
                         .put("connMode", cfg.connMode)
-                        .put("tokenRequired", tokenPublished)
+                        .put("tokenRequired", false)
                 )
                 return
             }
 
-            if (tokenPublished) {
-                val provided = headers["x-bridge-token"] ?: query["token"] ?: ""
-                if (provided != bridgeToken) {
-                    writeJson(out, 401, JSONObject().put("ok", false).put("error", "Ungültiger Bridge-Token"))
-                    return
-                }
+            // Strictly bound to 127.0.0.1 and explicitly gated by the in-app KI-Bridge switch.
+            // If a caller supplies a token, validate it; otherwise allow local Omalauncher Linux access directly.
+            val provided = headers["x-bridge-token"] ?: query["token"] ?: ""
+            if (provided.isNotBlank() && provided != bridgeToken) {
+                writeJson(out, 401, JSONObject().put("ok", false).put("error", "Ungültiger Bridge-Token"))
+                return
             }
 
             val reqJson = try {
