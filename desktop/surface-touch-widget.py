@@ -420,7 +420,40 @@ class SurfaceWidgetApp(tk.Tk):
         marvell_cmd = (
             "printf 'options mwifiex disable_auto_ds=1\\noptions btusb enable_autosuspend=n\\n' > /etc/modprobe.d/surface-marvell.conf && "
             "printf '[device]\\nwifi.scan-rand-mac-address=no\\n' > /etc/NetworkManager/conf.d/90-surface-marvell.conf && "
-            "printf '#!/bin/sh\\nif [ \"$1\" = \"post\" ]; then\\n  iw dev wlp1s0 set power_save off 2>/dev/null || true\\n  rfkill block bluetooth 2>/dev/null || true; sleep 1; rfkill unblock bluetooth 2>/dev/null || true\\n  systemctl restart bluetooth 2>/dev/null || true\\n  for u in $(systemctl list-units --type=service --all --no-legend \"iptsd*\" | awk \"{print \\$1}\"); do systemctl restart \"$u\" 2>/dev/null || true; done\\nfi\\n' > /usr/lib/systemd/system-sleep/surface-resume.sh && "
+            "cat > /usr/lib/systemd/system-sleep/surface-resume.sh <<'HOOK'\n"
+            "#!/bin/sh\n"
+            "case \"$1\" in\n"
+            "  post)\n"
+            "    iw dev wlp1s0 set power_save off 2>/dev/null || true\n"
+            "    rfkill block bluetooth 2>/dev/null || true\n"
+            "    sleep 1\n"
+            "    rfkill unblock bluetooth 2>/dev/null || true\n"
+            "    systemctl restart bluetooth 2>/dev/null || true\n"
+            "    systemctl stop surface-touch-resume-check.service 2>/dev/null || true\n"
+            "    systemctl reset-failed surface-touch-resume-check.service 2>/dev/null || true\n"
+            "    systemd-run --no-block --collect --unit=surface-touch-resume-check /bin/sh -c '\n"
+            "      sleep 4\n"
+            "      if pgrep -x iptsd >/dev/null 2>&1 && systemctl list-units --plain --type=service --state=active --no-legend \"iptsd*\" | grep -q .; then\n"
+            "        exit 0\n"
+            "      fi\n"
+            "      for u in $(systemctl list-units --plain --type=service --all --no-legend \"iptsd*\" | awk \"{print \\$1}\"); do\n"
+            "        systemctl stop \"$u\" 2>/dev/null || true\n"
+            "        systemctl reset-failed \"$u\" 2>/dev/null || true\n"
+            "      done\n"
+            "      modprobe -r ipts 2>/dev/null || true\n"
+            "      sleep 1\n"
+            "      modprobe ipts 2>/dev/null || true\n"
+            "      sleep 2\n"
+            "      if ! pgrep -x iptsd >/dev/null 2>&1; then\n"
+            "        dev=$(iptsd-find-hidraw 2>/dev/null | head -n1)\n"
+            "        if [ -n \"$dev\" ]; then\n"
+            "          systemctl start \"iptsd@$(systemd-escape --path \"$dev\").service\" 2>/dev/null || true\n"
+            "        fi\n"
+            "      fi\n"
+            "    ' >/dev/null 2>&1 || true\n"
+            "    ;;\n"
+            "esac\n"
+            "HOOK\n"
             "chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh && "
             "iw dev wlp1s0 set power_save off 2>/dev/null || true"
         )
@@ -433,7 +466,7 @@ class SurfaceWidgetApp(tk.Tk):
         nrow2 = tk.Frame(c_net, bg=CARD)
         nrow2.pack(fill="x", pady=(4, 0))
         self._btn(nrow2, "iptsd Neustart", lambda: self.run_admin(
-            "for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart \"$u\"; done",
+            "for u in $(systemctl list-units --plain --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl stop \"$u\" 2>/dev/null || true; systemctl reset-failed \"$u\" 2>/dev/null || true; done; modprobe -r ipts 2>/dev/null || true; sleep 1; modprobe ipts 2>/dev/null || true; sleep 2; if ! pgrep -x iptsd >/dev/null 2>&1; then dev=$(iptsd-find-hidraw 2>/dev/null | head -n1); [ -n \"$dev\" ] && systemctl start \"iptsd@$(systemd-escape --path \"$dev\").service\"; fi; pgrep -x iptsd >/dev/null 2>&1",
             "iptsd neu gestartet!"
         ), bg="#78350F").pack(side="left", fill="x", expand=True, padx=(0, 4))
         self._btn(nrow2, "Aktualisieren", self.refresh_status).pack(side="left", fill="x", expand=True, padx=(4, 0))

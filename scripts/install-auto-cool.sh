@@ -139,7 +139,7 @@ while True:
             if load1 > 1.8 and t < max(cool, hot - 5):
                 st = "ac_perf"
                 if st != last_gov_state:
-                    set_gov_epp("performance", "balance_performance")
+                    set_gov_epp("performance", "performance")
                     write_file("/sys/devices/system/cpu/intel_pstate/no_turbo", "0")
                     last_gov_state = st
             else:
@@ -156,7 +156,7 @@ chmod +x /usr/local/bin/surface-auto-cool
 cat <<'UNITEOF' > /etc/systemd/system/surface-auto-cool.service
 [Unit]
 Description=Surface Automatic Temperature & CPU Governor Switcher
-After=power-profiles-daemon.service
+After=basic.target
 
 [Service]
 Type=simple

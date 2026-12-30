@@ -243,15 +243,29 @@ restart_touch_service() {
   ${SUDO} udevadm control --reload-rules || true
   ${SUDO} udevadm trigger || true
   local units
-  units="$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}')"
+  units="$(systemctl list-units --plain --type=service --all --no-legend 'iptsd*' | awk '{print $1}')"
   if [[ -n "${units}" ]]; then
     for u in ${units}; do
-      ${SUDO} systemctl restart "${u}" || true
-      ${SUDO} systemctl --no-pager --lines=5 status "${u}" || true
+      ${SUDO} systemctl stop "${u}" 2>/dev/null || true
+      ${SUDO} systemctl reset-failed "${u}" 2>/dev/null || true
     done
-  else
-    echo "--> Hinweis: iptsd@ wird automatisch per udev gestartet, sobald linux-surface gebootet ist."
   fi
+  ${SUDO} modprobe -r ipts 2>/dev/null || true
+  sleep 1
+  ${SUDO} modprobe ipts 2>/dev/null || true
+  sleep 2
+  if ! pgrep -x iptsd >/dev/null 2>&1; then
+    local dev
+    dev="$(iptsd-find-hidraw 2>/dev/null | head -n1 || true)"
+    if [[ -n "${dev}" ]]; then
+      ${SUDO} systemctl start "iptsd@$(systemd-escape --path "${dev}").service" || true
+    else
+      echo "--> Hinweis: iptsd@ wird automatisch per udev gestartet, sobald linux-surface gebootet ist."
+    fi
+  fi
+  for u in $(systemctl list-units --plain --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do
+    ${SUDO} systemctl --no-pager --lines=5 status "${u}" || true
+  done
 }
 
 full_repair() {

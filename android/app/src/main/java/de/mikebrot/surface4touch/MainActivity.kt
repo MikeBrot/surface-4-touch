@@ -1107,7 +1107,7 @@ private fun SurfaceTouchApp() {
                             [Stylus]
                             Disable = $sDis
                             EOF
-                            for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart "${'$'}u"; done
+                            for u in $(systemctl list-units --plain --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl reset-failed "${'$'}u" 2>/dev/null || true; systemctl restart "${'$'}u"; done
                         """.trimIndent()
                         runAdminAction("Touch-Fokus anwenden", script, useSudo = true)
                     },
@@ -1127,10 +1127,10 @@ private fun SurfaceTouchApp() {
                         )
                     },
                     onSetGovernor = { gov ->
-                        val epp = if (gov == "powersave") "balance_power" else "balance_performance"
+                        val epp = if (gov == "powersave") "balance_power" else "performance"
                         runAdminAction(
                             "Governor $gov",
-                            "echo $gov | tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor >/dev/null && echo $epp | tee /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference >/dev/null",
+                            "echo $gov | tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor >/dev/null && (echo $epp | tee /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference >/dev/null 2>&1 || true)",
                             useSudo = true
                         )
                     },
@@ -1150,12 +1150,37 @@ private fun SurfaceTouchApp() {
                             printf '[device]\nwifi.scan-rand-mac-address=no\n' > /etc/NetworkManager/conf.d/90-surface-marvell.conf
                             cat > /usr/lib/systemd/system-sleep/surface-resume.sh <<'HOOK'
                             #!/bin/sh
-                            if [ "$1" = "post" ]; then
-                              iw dev wlp1s0 set power_save off 2>/dev/null || true
-                              rfkill block bluetooth 2>/dev/null || true; sleep 1; rfkill unblock bluetooth 2>/dev/null || true
-                              systemctl restart bluetooth 2>/dev/null || true
-                              for u in $(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do systemctl restart "${'$'}u" 2>/dev/null || true; done
-                            fi
+                            case "$1" in
+                              post)
+                                iw dev wlp1s0 set power_save off 2>/dev/null || true
+                                rfkill block bluetooth 2>/dev/null || true
+                                sleep 1
+                                rfkill unblock bluetooth 2>/dev/null || true
+                                systemctl restart bluetooth 2>/dev/null || true
+                                systemctl stop surface-touch-resume-check.service 2>/dev/null || true
+                                systemctl reset-failed surface-touch-resume-check.service 2>/dev/null || true
+                                systemd-run --no-block --collect --unit=surface-touch-resume-check /bin/sh -c '
+                                  sleep 4
+                                  if pgrep -x iptsd >/dev/null 2>&1 && systemctl list-units --plain --type=service --state=active --no-legend "iptsd*" | grep -q .; then
+                                    exit 0
+                                  fi
+                                  for u in $(systemctl list-units --plain --type=service --all --no-legend "iptsd*" | awk "{print \$1}"); do
+                                    systemctl stop "${'$'}u" 2>/dev/null || true
+                                    systemctl reset-failed "${'$'}u" 2>/dev/null || true
+                                  done
+                                  modprobe -r ipts 2>/dev/null || true
+                                  sleep 1
+                                  modprobe ipts 2>/dev/null || true
+                                  sleep 2
+                                  if ! pgrep -x iptsd >/dev/null 2>&1; then
+                                    dev=$(iptsd-find-hidraw 2>/dev/null | head -n1)
+                                    if [ -n "${'$'}dev" ]; then
+                                      systemctl start "iptsd@$(systemd-escape --path "${'$'}dev").service" 2>/dev/null || true
+                                    fi
+                                  fi
+                                ' >/dev/null 2>&1 || true
+                                ;;
+                            esac
                             HOOK
                             chmod +x /usr/lib/systemd/system-sleep/surface-resume.sh
                             iw dev wlp1s0 set power_save off 2>/dev/null || true
@@ -1186,11 +1211,22 @@ private fun SurfaceTouchApp() {
                         runAdminAction("Ruhezustand", "systemctl hibernate", useSudo = true)
                     },
                     onRestartIptsd = {
-                        runAdminAction(
-                            "iptsd Neustart",
-                            "for u in \$(systemctl list-units --type=service --all --no-legend 'iptsd*' | awk '{print \$1}'); do systemctl restart \"\$u\"; done",
-                            useSudo = true
-                        )
+                        val script = """
+                            for u in $(systemctl list-units --plain --type=service --all --no-legend 'iptsd*' | awk '{print $1}'); do
+                              systemctl stop "${'$'}u" 2>/dev/null || true
+                              systemctl reset-failed "${'$'}u" 2>/dev/null || true
+                            done
+                            modprobe -r ipts 2>/dev/null || true
+                            sleep 1
+                            modprobe ipts 2>/dev/null || true
+                            sleep 2
+                            if ! pgrep -x iptsd >/dev/null 2>&1; then
+                              dev=$(iptsd-find-hidraw 2>/dev/null | head -n1)
+                              [ -n "${'$'}dev" ] && systemctl start "iptsd@$(systemd-escape --path "${'$'}dev").service"
+                            fi
+                            pgrep -x iptsd >/dev/null 2>&1
+                        """.trimIndent()
+                        runAdminAction("iptsd Neustart", script, useSudo = true)
                     },
                     onSetBootDefault = {
                         runAdminAction("Boot: Surface", "/home/${config.user}/.local/bin/surface-boot-default", useSudo = true)
