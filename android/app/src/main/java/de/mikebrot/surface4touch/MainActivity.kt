@@ -44,6 +44,8 @@ import androidx.core.app.NotificationCompat
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
 import de.mikebrot.surface4touch.model.DiscoveredHost
+import de.mikebrot.surface4touch.model.FileClipboard
+import de.mikebrot.surface4touch.model.FileClipboardMode
 import de.mikebrot.surface4touch.model.MonitorStatus
 import de.mikebrot.surface4touch.model.OmarchyMenuResult
 import de.mikebrot.surface4touch.model.RemoteFileEntry
@@ -142,7 +144,11 @@ private fun SurfaceTouchApp() {
     // Files tab state
     var remoteDir by remember { mutableStateOf(prefs.getString("remoteDir", "/home/${config.user}") ?: "/home/${config.user}") }
     var filesResult by remember { mutableStateOf(RemoteFilesResult(dir = remoteDir)) }
-    var fileMsg by remember { mutableStateOf("Tippen: Ordner öffnen oder Datei aufs Handy laden") }
+    var fileMsg by remember { mutableStateOf("Tippen: Ordner öffnen oder Aktionen · Gedrückt halten: Mehrfachauswahl") }
+    var fileClipboard by remember { mutableStateOf<FileClipboard?>(null) }
+    var fileBusy by remember { mutableStateOf(false) }
+    var textEditorEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
+    var textEditorContent by remember { mutableStateOf("") }
 
     // Term & Agent tab state
     var agentName by remember { mutableStateOf(prefs.getString("agentName", "agy") ?: "agy") }
@@ -869,24 +875,169 @@ private fun SurfaceTouchApp() {
                     remoteDir = remoteDir,
                     fileMsg = fileMsg,
                     sshUser = config.user,
+                    clipboard = fileClipboard,
+                    isBusy = fileBusy,
+                    textEditorEntry = textEditorEntry,
+                    textEditorContent = textEditorContent,
                     onNavigate = { nextDir ->
                         remoteDir = nextDir
                         prefs.edit().putString("remoteDir", nextDir).apply()
                         refreshFiles(nextDir)
+                    },
+                    onRefresh = {
+                        refreshFiles(remoteDir)
                     },
                     onUploadClick = {
                         uploadPicker.launch(arrayOf("*/*"))
                     },
                     onDownloadFile = { entry: RemoteFileEntry ->
                         scope.launch {
+                            fileBusy = true
                             fileMsg = "Lade ${entry.name} herunter..."
                             val res = saveRemoteFileToDownloads(context, ssh, config, entry)
+                            fileBusy = false
                             fileMsg = if (res.isSuccess) {
                                 "Gespeichert in Downloads/Surface4Touch/${entry.name}"
                             } else {
                                 "Download-Fehler: ${res.exceptionOrNull()?.message}"
                             }
                         }
+                    },
+                    onCopyItems = { items ->
+                        fileClipboard = FileClipboard(FileClipboardMode.COPY, items)
+                        fileMsg = if (items.size == 1) {
+                            "${items.first().name} zum Kopieren vorgemerkt — Zielordner öffnen und einfügen"
+                        } else {
+                            "${items.size} Einträge zum Kopieren vorgemerkt — Zielordner öffnen und einfügen"
+                        }
+                    },
+                    onMoveItems = { items ->
+                        fileClipboard = FileClipboard(FileClipboardMode.MOVE, items)
+                        fileMsg = if (items.size == 1) {
+                            "${items.first().name} zum Verschieben vorgemerkt — Zielordner öffnen und einfügen"
+                        } else {
+                            "${items.size} Einträge zum Verschieben vorgemerkt — Zielordner öffnen und einfügen"
+                        }
+                    },
+                    onPasteHere = {
+                        val cb = fileClipboard
+                        if (cb != null) {
+                            scope.launch {
+                                fileBusy = true
+                                val sources = cb.items.map { it.path }
+                                val isMove = cb.mode == FileClipboardMode.MOVE
+                                fileMsg = if (isMove) "Verschiebe nach $remoteDir..." else "Kopiere nach $remoteDir..."
+                                val res = if (isMove) {
+                                    ssh.moveRemoteEntries(config, sources, remoteDir)
+                                } else {
+                                    ssh.copyRemoteEntries(config, sources, remoteDir)
+                                }
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    if (isMove) fileClipboard = null
+                                    val verb = if (isMove) "Verschoben" else "Kopiert"
+                                    fileMsg = "$verb: ${cb.items.size} Eintrag/Einträge nach $remoteDir"
+                                    refreshFiles(remoteDir)
+                                } else {
+                                    val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                    fileMsg = "Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                }
+                            }
+                        }
+                    },
+                    onClearClipboard = {
+                        fileClipboard = null
+                        fileMsg = "Zwischenablage geleert"
+                    },
+                    onRenameItem = { entry, newName ->
+                        scope.launch {
+                            fileBusy = true
+                            fileMsg = "Benenne ${entry.name} um..."
+                            val res = ssh.renameRemoteEntry(config, entry.path, newName)
+                            fileBusy = false
+                            if (res.exitCode == 0) {
+                                fileMsg = "Umbenannt in $newName"
+                                refreshFiles(remoteDir)
+                            } else {
+                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                fileMsg = "Umbenennen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
+                    onDeleteItems = { items ->
+                        scope.launch {
+                            fileBusy = true
+                            fileMsg = "Lösche ${items.size} Eintrag/Einträge..."
+                            val res = ssh.deleteRemoteEntries(config, items.map { it.path })
+                            fileBusy = false
+                            if (res.exitCode == 0) {
+                                fileMsg = "Gelöscht: ${items.size} Eintrag/Einträge"
+                                refreshFiles(remoteDir)
+                            } else {
+                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                fileMsg = "Löschen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
+                    onCreateFolder = { name ->
+                        scope.launch {
+                            fileBusy = true
+                            val res = ssh.createRemoteDir(config, remoteDir, name)
+                            fileBusy = false
+                            if (res.exitCode == 0) {
+                                fileMsg = "Ordner erstellt: $name"
+                                refreshFiles(remoteDir)
+                            } else {
+                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                fileMsg = "Ordner-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
+                    onCreateFile = { name ->
+                        scope.launch {
+                            fileBusy = true
+                            val res = ssh.createRemoteFile(config, remoteDir, name)
+                            fileBusy = false
+                            if (res.exitCode == 0) {
+                                fileMsg = "Datei erstellt: $name"
+                                refreshFiles(remoteDir)
+                            } else {
+                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                fileMsg = "Datei-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
+                    onOpenTextEditor = { entry ->
+                        scope.launch {
+                            fileBusy = true
+                            fileMsg = "Öffne ${entry.name}..."
+                            val res = ssh.readRemoteTextFile(config, entry.path)
+                            fileBusy = false
+                            if (res.exitCode == 0) {
+                                textEditorContent = res.stdout
+                                textEditorEntry = entry
+                                fileMsg = "Geöffnet: ${entry.name}"
+                            } else {
+                                fileMsg = "Lesefehler: ${res.stderr.trim().ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
+                    onSaveTextEditor = { entry, newContent ->
+                        scope.launch {
+                            fileBusy = true
+                            val res = ssh.writeRemoteTextFile(config, entry.path, newContent)
+                            fileBusy = false
+                            if (res.exitCode == 0) {
+                                textEditorEntry = null
+                                fileMsg = "Gespeichert: ${entry.name}"
+                                refreshFiles(remoteDir)
+                            } else {
+                                fileMsg = "Speicherfehler: ${res.stderr.trim().ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
+                    onCloseTextEditor = {
+                        textEditorEntry = null
                     }
                 )
 

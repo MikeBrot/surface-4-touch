@@ -33,6 +33,9 @@ import java.net.NetworkInterface
 import java.net.Socket
 import java.net.URL
 import java.security.Security
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.Properties
 import java.util.Vector
 
@@ -489,7 +492,9 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
             val sess = ensureSession(cfg)
             val sftp = sess.openChannel("sftp") as ChannelSftp
             sftp.connect(5000)
-            val targetDir = dir.ifBlank { "/home/${cfg.user}" }
+            val rawDir = dir.ifBlank { "/home/${cfg.user}" }.trim()
+            val targetDir = if (rawDir == "/") "/" else rawDir.trimEnd('/').ifBlank { "/" }
+            val dateFmt = SimpleDateFormat("dd.MM.yy HH:mm", Locale.GERMANY)
             @Suppress("UNCHECKED_CAST")
             val entries = sftp.ls(targetDir) as Vector<ChannelSftp.LsEntry>
             val items = mutableListOf<RemoteFileEntry>()
@@ -498,8 +503,23 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
                 if (name == "." || name == "..") continue
                 val isDir = e.attrs.isDir
                 val fullPath = if (targetDir == "/") "/$name" else "$targetDir/$name"
-                val sizeText = if (isDir) "" else formatBytes(e.attrs.size)
-                items.add(RemoteFileEntry(name = name, path = fullPath, isDir = isDir, sizeText = sizeText))
+                val sizeBytes = if (isDir) 0L else e.attrs.size
+                val sizeText = if (isDir) "" else formatBytes(sizeBytes)
+                val mEpoch = e.attrs.mTime.toLong()
+                val mText = if (mEpoch > 0L) dateFmt.format(Date(mEpoch * 1000L)) else ""
+                val perms = e.attrs.permissionsString ?: ""
+                items.add(
+                    RemoteFileEntry(
+                        name = name,
+                        path = fullPath,
+                        isDir = isDir,
+                        sizeBytes = sizeBytes,
+                        sizeText = sizeText,
+                        modifiedEpoch = mEpoch,
+                        modifiedText = mText,
+                        permissions = perms
+                    )
+                )
             }
             sftp.disconnect()
             items.sortWith(compareByDescending<RemoteFileEntry> { it.isDir }.thenBy { it.name.lowercase() })
@@ -536,6 +556,166 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
         } catch (e: Exception) {
             RemoteFilesResult(ok = false, dir = dir, error = e.message ?: "SFTP-Fehler")
         }
+    }
+
+    suspend fun copyRemoteEntries(
+        cfg: ConnectionConfig,
+        sources: List<String>,
+        targetDir: String
+    ): ExecResult {
+        if (sources.isEmpty()) return ExecResult(0, "", "")
+        val payload = JSONObject()
+            .put("target", targetDir)
+            .put("sources", JSONArray(sources))
+            .toString()
+        val py = """
+import json, os, subprocess, sys
+data = json.loads(sys.stdin.read())
+dest = data["target"]
+if not os.path.isdir(dest):
+    sys.stderr.write("Zielordner existiert nicht: " + dest + "\n")
+    sys.exit(1)
+for src in data["sources"]:
+    if not os.path.exists(src) and not os.path.islink(src):
+        sys.stderr.write("Quelle nicht gefunden: " + src + "\n")
+        sys.exit(1)
+    base = os.path.basename(src.rstrip("/"))
+    dst = os.path.join(dest, base)
+    src_real = os.path.realpath(src)
+    dest_real = os.path.realpath(dest)
+    if os.path.isdir(src) and (dest_real == src_real or dest_real.startswith(src_real + os.sep)):
+        sys.stderr.write("Ordner kann nicht in sich selbst kopiert werden: " + base + "\n")
+        sys.exit(1)
+    if os.path.exists(dst) or os.path.islink(dst):
+        n = 1
+        if os.path.isdir(src) or "." not in base or base.startswith("."):
+            cand = os.path.join(dest, base + "_kopie")
+            while os.path.exists(cand) or os.path.islink(cand):
+                n += 1
+                cand = os.path.join(dest, f"{base}_kopie_{n}")
+        else:
+            stem, ext = base.rsplit(".", 1)
+            cand = os.path.join(dest, f"{stem}_kopie.{ext}")
+            while os.path.exists(cand) or os.path.islink(cand):
+                n += 1
+                cand = os.path.join(dest, f"{stem}_kopie_{n}.{ext}")
+        dst = cand
+    r = subprocess.run(["cp", "-a", "--", src, dst], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stderr or f"Kopieren fehlgeschlagen: {base}\n")
+        sys.exit(r.returncode)
+""".trimIndent()
+        return exec(cfg, "python3 -c ${shQuote(py)}", stdin = payload, timeoutMs = 120000)
+    }
+
+    suspend fun moveRemoteEntries(
+        cfg: ConnectionConfig,
+        sources: List<String>,
+        targetDir: String
+    ): ExecResult {
+        if (sources.isEmpty()) return ExecResult(0, "", "")
+        val payload = JSONObject()
+            .put("target", targetDir)
+            .put("sources", JSONArray(sources))
+            .toString()
+        val py = """
+import json, os, subprocess, sys
+data = json.loads(sys.stdin.read())
+dest = data["target"]
+if not os.path.isdir(dest):
+    sys.stderr.write("Zielordner existiert nicht: " + dest + "\n")
+    sys.exit(1)
+for src in data["sources"]:
+    if not os.path.exists(src) and not os.path.islink(src):
+        sys.stderr.write("Quelle nicht gefunden: " + src + "\n")
+        sys.exit(1)
+    base = os.path.basename(src.rstrip("/"))
+    dst = os.path.join(dest, base)
+    if os.path.abspath(src) == os.path.abspath(dst):
+        continue
+    src_real = os.path.realpath(src)
+    dest_real = os.path.realpath(dest)
+    if os.path.isdir(src) and (dest_real == src_real or dest_real.startswith(src_real + os.sep)):
+        sys.stderr.write("Ordner kann nicht in sich selbst verschoben werden: " + base + "\n")
+        sys.exit(1)
+    if os.path.exists(dst) or os.path.islink(dst):
+        sys.stderr.write("Ziel existiert bereits: " + base + "\n")
+        sys.exit(1)
+    r = subprocess.run(["mv", "--", src, dst], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stderr or f"Verschieben fehlgeschlagen: {base}\n")
+        sys.exit(r.returncode)
+""".trimIndent()
+        return exec(cfg, "python3 -c ${shQuote(py)}", stdin = payload, timeoutMs = 120000)
+    }
+
+    suspend fun renameRemoteEntry(
+        cfg: ConnectionConfig,
+        oldPath: String,
+        newName: String
+    ): ExecResult {
+        val clean = newName.trim()
+        if (clean.isEmpty() || clean.contains("/") || clean == "." || clean == "..") {
+            return ExecResult(1, "", "Ungültiger Name")
+        }
+        val parent = oldPath.trimEnd('/').substringBeforeLast('/', "").ifBlank { "/" }
+        val newPath = if (parent == "/") "/$clean" else "$parent/$clean"
+        if (newPath == oldPath) return ExecResult(0, "", "")
+        val cmd = "if [ -e ${shQuote(newPath)} ] || [ -L ${shQuote(newPath)} ]; then echo 'Ziel existiert bereits' >&2; exit 1; fi; mv -- ${shQuote(oldPath)} ${shQuote(newPath)}"
+        return exec(cfg, cmd, timeoutMs = 15000)
+    }
+
+    suspend fun deleteRemoteEntries(
+        cfg: ConnectionConfig,
+        paths: List<String>
+    ): ExecResult {
+        val safe = paths.filter { it.isNotBlank() && it.trimEnd('/').isNotEmpty() }
+        if (safe.isEmpty()) return ExecResult(1, "", "Ungültiger Pfad")
+        val joined = safe.joinToString(" ") { shQuote(it) }
+        return exec(cfg, "rm -rf -- $joined", timeoutMs = 60000)
+    }
+
+    suspend fun createRemoteDir(
+        cfg: ConnectionConfig,
+        parentDir: String,
+        name: String
+    ): ExecResult {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean.contains("/") || clean == "." || clean == "..") {
+            return ExecResult(1, "", "Ungültiger Ordnername")
+        }
+        val target = if (parentDir == "/") "/$clean" else "${parentDir.trimEnd('/')}/$clean"
+        return exec(cfg, "mkdir -p -- ${shQuote(target)}", timeoutMs = 10000)
+    }
+
+    suspend fun createRemoteFile(
+        cfg: ConnectionConfig,
+        parentDir: String,
+        name: String
+    ): ExecResult {
+        val clean = name.trim()
+        if (clean.isEmpty() || clean.contains("/") || clean == "." || clean == "..") {
+            return ExecResult(1, "", "Ungültiger Dateiname")
+        }
+        val target = if (parentDir == "/") "/$clean" else "${parentDir.trimEnd('/')}/$clean"
+        val cmd = "if [ -e ${shQuote(target)} ]; then echo 'Datei existiert bereits' >&2; exit 1; fi; touch -- ${shQuote(target)}"
+        return exec(cfg, cmd, timeoutMs = 10000)
+    }
+
+    suspend fun readRemoteTextFile(
+        cfg: ConnectionConfig,
+        path: String,
+        maxBytes: Int = 131072
+    ): ExecResult {
+        return exec(cfg, "head -c $maxBytes -- ${shQuote(path)}", timeoutMs = 10000)
+    }
+
+    suspend fun writeRemoteTextFile(
+        cfg: ConnectionConfig,
+        path: String,
+        content: String
+    ): ExecResult {
+        return exec(cfg, "cat > ${shQuote(path)}", stdin = content, timeoutMs = 15000)
     }
 
     suspend fun downloadFile(cfg: ConnectionConfig, remotePath: String, destOut: OutputStream): Result<Unit> =

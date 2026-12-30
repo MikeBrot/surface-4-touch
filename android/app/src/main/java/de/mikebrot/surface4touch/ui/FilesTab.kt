@@ -1,7 +1,9 @@
 package de.mikebrot.surface4touch.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,37 +12,118 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import de.mikebrot.surface4touch.model.FileClipboard
+import de.mikebrot.surface4touch.model.FileClipboardMode
+import de.mikebrot.surface4touch.model.FileSortMode
 import de.mikebrot.surface4touch.model.RemoteFileEntry
 import de.mikebrot.surface4touch.model.RemoteFilesResult
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilesTab(
     filesResult: RemoteFilesResult,
     remoteDir: String,
     fileMsg: String,
     sshUser: String,
+    clipboard: FileClipboard?,
+    isBusy: Boolean,
+    textEditorEntry: RemoteFileEntry?,
+    textEditorContent: String,
     onNavigate: (String) -> Unit,
+    onRefresh: () -> Unit,
     onUploadClick: () -> Unit,
-    onDownloadFile: (RemoteFileEntry) -> Unit
+    onDownloadFile: (RemoteFileEntry) -> Unit,
+    onCopyItems: (List<RemoteFileEntry>) -> Unit,
+    onMoveItems: (List<RemoteFileEntry>) -> Unit,
+    onPasteHere: () -> Unit,
+    onClearClipboard: () -> Unit,
+    onRenameItem: (RemoteFileEntry, String) -> Unit,
+    onDeleteItems: (List<RemoteFileEntry>) -> Unit,
+    onCreateFolder: (String) -> Unit,
+    onCreateFile: (String) -> Unit,
+    onOpenTextEditor: (RemoteFileEntry) -> Unit,
+    onSaveTextEditor: (RemoteFileEntry, String) -> Unit,
+    onCloseTextEditor: () -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    var showHidden by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf(FileSortMode.NAME) }
+
+    var selectMode by remember { mutableStateOf(false) }
+    var selectedPaths by remember(remoteDir) { mutableStateOf(setOf<String>()) }
+
+    var actionEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
+    var renameEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var deleteTargets by remember { mutableStateOf<List<RemoteFileEntry>>(emptyList()) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var createIsDir by remember { mutableStateOf(true) }
+    var createName by remember { mutableStateOf("") }
+    var showPathDialog by remember { mutableStateOf(false) }
+    var pathInput by remember { mutableStateOf(remoteDir) }
+
+    val visibleItems = remember(filesResult.items, searchQuery, showHidden, sortMode) {
+        val q = searchQuery.trim().lowercase()
+        val filtered = filesResult.items.filter { entry ->
+            (showHidden || !entry.name.startsWith(".")) &&
+                (q.isEmpty() || entry.name.lowercase().contains(q))
+        }
+        when (sortMode) {
+            FileSortMode.NAME -> filtered.sortedWith(
+                compareByDescending<RemoteFileEntry> { it.isDir }.thenBy { it.name.lowercase() }
+            )
+            FileSortMode.SIZE -> filtered.sortedWith(
+                compareByDescending<RemoteFileEntry> { it.isDir }
+                    .thenByDescending { it.sizeBytes }
+                    .thenBy { it.name.lowercase() }
+            )
+            FileSortMode.DATE -> filtered.sortedWith(
+                compareByDescending<RemoteFileEntry> { it.isDir }
+                    .thenByDescending { it.modifiedEpoch }
+                    .thenBy { it.name.lowercase() }
+            )
+        }
+    }
+
+    val selectedEntries = remember(visibleItems, selectedPaths) {
+        visibleItems.filter { it.path in selectedPaths }
+    }
+
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Header & Navigation Card
         SurfaceCard(borderColor = SurfaceColors.Yellow) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("SURFACE DATEIEN (SFTP)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Yellow)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("SURFACE DATEIMANAGER", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Yellow)
                 if (filesResult.diskTotalGb > 0) {
                     Text(
                         text = "${filesResult.diskUsedGb}/${filesResult.diskTotalGb} GB (${filesResult.diskPct}%)",
@@ -54,7 +137,7 @@ fun FilesTab(
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { filesResult.diskPct.coerceIn(0, 100) / 100f },
-                    modifier = Modifier.fillMaxWidth().height(7.dp),
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
                     color = when {
                         filesResult.diskPct >= 85 -> SurfaceColors.Red
                         filesResult.diskPct >= 70 -> SurfaceColors.Yellow
@@ -64,60 +147,266 @@ fun FilesTab(
                 )
             }
             Spacer(Modifier.height(6.dp))
-            Text(text = remoteDir, fontSize = 12.sp, color = SurfaceColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(text = fileMsg, fontSize = 12.sp, color = SurfaceColors.Accent, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = SurfaceColors.CardSoft,
+                    border = BorderStroke(1.dp, SurfaceColors.Border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            pathInput = remoteDir
+                            showPathDialog = true
+                        }
+                ) {
+                    Text(
+                        text = remoteDir,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = SurfaceColors.Foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+                ActionBtn("↻", SurfaceColors.Muted, enabled = !isBusy, onClick = onRefresh)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (isBusy) "Arbeite..." else fileMsg,
+                fontSize = 12.sp,
+                color = if (isBusy) SurfaceColors.Yellow else SurfaceColors.Accent,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             Spacer(Modifier.height(8.dp))
+            // Navigation & Create/Upload Row
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                ActionBtn("↑", SurfaceColors.Muted) { onNavigate(filesResult.parent) }
-                ActionBtn("Home", SurfaceColors.Muted) { onNavigate("/home/$sshUser") }
-                ActionBtn("USB", SurfaceColors.Yellow) { onNavigate(filesResult.mediaDir) }
-                ActionBtn("Senden ↑", SurfaceColors.Green, Modifier.weight(1f), onClick = onUploadClick)
+                ActionBtn("↑", SurfaceColors.Muted, enabled = !isBusy) { onNavigate(filesResult.parent) }
+                ActionBtn("Home", SurfaceColors.Muted, enabled = !isBusy) { onNavigate("/home/$sshUser") }
+                ActionBtn("USB", SurfaceColors.Yellow, enabled = !isBusy) { onNavigate(filesResult.mediaDir) }
+                ActionBtn("+ Neu", SurfaceColors.Accent, enabled = !isBusy) {
+                    createIsDir = true
+                    createName = ""
+                    showCreateDialog = true
+                }
+                ActionBtn("Hoch ↑", SurfaceColors.Green, Modifier.weight(1f), enabled = !isBusy, onClick = onUploadClick)
+            }
+            Spacer(Modifier.height(6.dp))
+            // Search, Sort, Hidden, Select-Mode Row
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Suchen...", fontSize = 12.sp) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.sp, color = SurfaceColors.Foreground),
+                    modifier = Modifier.weight(1f)
+                )
+                val sortLabel = when (sortMode) {
+                    FileSortMode.NAME -> "A-Z"
+                    FileSortMode.SIZE -> "Größe"
+                    FileSortMode.DATE -> "Datum"
+                }
+                ActionBtn(sortLabel, SurfaceColors.Muted) {
+                    sortMode = when (sortMode) {
+                        FileSortMode.NAME -> FileSortMode.SIZE
+                        FileSortMode.SIZE -> FileSortMode.DATE
+                        FileSortMode.DATE -> FileSortMode.NAME
+                    }
+                }
+                ActionBtn(".*", if (showHidden) SurfaceColors.Accent else SurfaceColors.Muted) {
+                    showHidden = !showHidden
+                }
+                ActionBtn("☑", if (selectMode) SurfaceColors.Green else SurfaceColors.Muted) {
+                    selectMode = !selectMode
+                    if (!selectMode) selectedPaths = emptySet()
+                }
             }
         }
 
+        // Clipboard Paste Banner
+        if (clipboard != null) {
+            val isMove = clipboard.mode == FileClipboardMode.MOVE
+            val bannerColor = if (isMove) SurfaceColors.Yellow else SurfaceColors.Green
+            val summary = if (clipboard.items.size == 1) {
+                val n = clipboard.items.first().name
+                if (isMove) "✂ Verschieben: $n" else "📋 Kopieren: $n"
+            } else {
+                val count = clipboard.items.size
+                if (isMove) "✂ $count Elemente verschieben" else "📋 $count Elemente kopieren"
+            }
+            SurfaceCard(borderColor = bannerColor, backgroundColor = bannerColor.copy(alpha = 0.10f)) {
+                Text(
+                    text = summary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = bannerColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ActionBtn("Hier einfügen", bannerColor, Modifier.weight(1f), enabled = !isBusy, onClick = onPasteHere)
+                    ActionBtn("Abbrechen", SurfaceColors.Red, enabled = !isBusy, onClick = onClearClipboard)
+                }
+            }
+        }
+
+        // Multi-Select Action Bar
+        if (selectMode) {
+            SurfaceCard(borderColor = SurfaceColors.Accent, backgroundColor = SurfaceColors.Accent.copy(alpha = 0.08f)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${selectedEntries.size} ausgewählt",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SurfaceColors.Accent
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        val allSelected = visibleItems.isNotEmpty() && selectedEntries.size == visibleItems.size
+                        ActionBtn(if (allSelected) "Keine" else "Alle", SurfaceColors.Muted) {
+                            selectedPaths = if (allSelected) emptySet() else visibleItems.map { it.path }.toSet()
+                        }
+                        ActionBtn("Fertig", SurfaceColors.Muted) {
+                            selectMode = false
+                            selectedPaths = emptySet()
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ActionBtn("Kopieren", SurfaceColors.Green, Modifier.weight(1f), enabled = selectedEntries.isNotEmpty() && !isBusy) {
+                        onCopyItems(selectedEntries)
+                        selectMode = false
+                        selectedPaths = emptySet()
+                    }
+                    ActionBtn("Verschieben", SurfaceColors.Yellow, Modifier.weight(1f), enabled = selectedEntries.isNotEmpty() && !isBusy) {
+                        onMoveItems(selectedEntries)
+                        selectMode = false
+                        selectedPaths = emptySet()
+                    }
+                    ActionBtn("Löschen", SurfaceColors.Red, Modifier.weight(1f), enabled = selectedEntries.isNotEmpty() && !isBusy) {
+                        deleteTargets = selectedEntries
+                    }
+                }
+            }
+        }
+
+        // File & Folder List
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(filesResult.items, key = { it.path }) { entry ->
+            items(visibleItems, key = { it.path }) { entry ->
+                val isSelected = entry.path in selectedPaths
+                val borderCol = when {
+                    isSelected -> SurfaceColors.Accent
+                    entry.isDir -> SurfaceColors.Yellow.copy(alpha = 0.45f)
+                    else -> SurfaceColors.Border
+                }
+                val bgCol = if (isSelected) SurfaceColors.Accent.copy(alpha = 0.14f) else SurfaceColors.Card
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = SurfaceColors.Card,
-                    border = BorderStroke(1.dp, if (entry.isDir) SurfaceColors.Yellow.copy(alpha = 0.45f) else SurfaceColors.Border),
+                    color = bgCol,
+                    border = BorderStroke(1.dp, borderCol),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            if (entry.isDir) onNavigate(entry.path) else onDownloadFile(entry)
-                        }
+                        .combinedClickable(
+                            onClick = {
+                                if (selectMode) {
+                                    selectedPaths = if (isSelected) {
+                                        selectedPaths - entry.path
+                                    } else {
+                                        selectedPaths + entry.path
+                                    }
+                                } else if (entry.isDir) {
+                                    onNavigate(entry.path)
+                                } else {
+                                    actionEntry = entry
+                                }
+                            },
+                            onLongClick = {
+                                selectMode = true
+                                selectedPaths = selectedPaths + entry.path
+                            }
+                        )
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(text = if (entry.isDir) "📁" else "📄", fontSize = 15.sp)
-                        Text(
-                            text = entry.name,
-                            fontSize = 14.sp,
-                            fontWeight = if (entry.isDir) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (entry.isDir) SurfaceColors.Yellow else SurfaceColors.Foreground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = if (entry.isDir) "›" else entry.sizeText,
-                            fontSize = 12.sp,
-                            color = SurfaceColors.Muted
-                        )
+                        if (selectMode) {
+                            Checkbox(
+                                checked = isSelected,
+                                onCheckedChange = { checked ->
+                                    selectedPaths = if (checked) selectedPaths + entry.path else selectedPaths - entry.path
+                                },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = SurfaceColors.Accent,
+                                    uncheckedColor = SurfaceColors.Muted
+                                )
+                            )
+                        } else {
+                            Text(text = if (entry.isDir) "📁" else "📄", fontSize = 16.sp)
+                        }
+
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = entry.name,
+                                fontSize = 14.sp,
+                                fontWeight = if (entry.isDir) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (entry.isDir) SurfaceColors.Yellow else SurfaceColors.Foreground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val metaParts = buildList {
+                                if (!entry.isDir && entry.sizeText.isNotBlank()) add(entry.sizeText)
+                                if (entry.modifiedText.isNotBlank()) add(entry.modifiedText)
+                                if (entry.permissions.isNotBlank()) add(entry.permissions)
+                            }
+                            if (metaParts.isNotEmpty()) {
+                                Text(
+                                    text = metaParts.joinToString(" · "),
+                                    fontSize = 11.sp,
+                                    color = SurfaceColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (!selectMode) {
+                            ActionBtn("⋮", SurfaceColors.Muted, enabled = !isBusy) {
+                                actionEntry = entry
+                            }
+                        }
                     }
                 }
             }
-            if (filesResult.items.isEmpty()) {
+            if (visibleItems.isEmpty()) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            text = filesResult.error.ifBlank { "Ordner ist leer oder Surface offline." },
+                            text = when {
+                                filesResult.error.isNotBlank() -> filesResult.error
+                                searchQuery.isNotBlank() -> "Keine Treffer für \"$searchQuery\""
+                                filesResult.items.isNotEmpty() && !showHidden -> "Nur versteckte Dateien vorhanden (.* aktivieren)"
+                                else -> "Ordner ist leer oder Surface offline."
+                            },
                             fontSize = 13.sp,
                             color = SurfaceColors.Muted
                         )
@@ -125,5 +414,287 @@ fun FilesTab(
                 }
             }
         }
+    }
+
+    // Item Action Dialog
+    actionEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { actionEntry = null },
+            containerColor = SurfaceColors.Card,
+            title = {
+                Text(
+                    text = (if (entry.isDir) "📁 " else "📄 ") + entry.name,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SurfaceColors.Foreground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(
+                        text = entry.path,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = SurfaceColors.Muted
+                    )
+                    val info = buildList {
+                        add(if (entry.isDir) "Ordner" else "Datei (${entry.sizeText.ifBlank { "0 B" }})")
+                        if (entry.modifiedText.isNotBlank()) add(entry.modifiedText)
+                        if (entry.permissions.isNotBlank()) add(entry.permissions)
+                    }.joinToString(" · ")
+                    Text(text = info, fontSize = 12.sp, color = SurfaceColors.Accent)
+
+                    Spacer(Modifier.height(4.dp))
+                    if (entry.isDir) {
+                        ActionBtn("Ordner öffnen", SurfaceColors.Yellow, Modifier.fillMaxWidth()) {
+                            actionEntry = null
+                            onNavigate(entry.path)
+                        }
+                    } else {
+                        ActionBtn("Auf Handy herunterladen", SurfaceColors.Accent, Modifier.fillMaxWidth()) {
+                            actionEntry = null
+                            onDownloadFile(entry)
+                        }
+                        if (entry.sizeBytes <= 131072L) {
+                            ActionBtn("Text ansehen / bearbeiten", SurfaceColors.Accent, Modifier.fillMaxWidth()) {
+                                actionEntry = null
+                                onOpenTextEditor(entry)
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ActionBtn("Kopieren", SurfaceColors.Green, Modifier.weight(1f)) {
+                            actionEntry = null
+                            onCopyItems(listOf(entry))
+                        }
+                        ActionBtn("Verschieben", SurfaceColors.Yellow, Modifier.weight(1f)) {
+                            actionEntry = null
+                            onMoveItems(listOf(entry))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ActionBtn("Umbenennen", SurfaceColors.Muted, Modifier.weight(1f)) {
+                            actionEntry = null
+                            renameEntry = entry
+                            renameText = entry.name
+                        }
+                        ActionBtn("Löschen", SurfaceColors.Red, Modifier.weight(1f)) {
+                            actionEntry = null
+                            deleteTargets = listOf(entry)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionEntry = null }) {
+                    Text("Schließen", color = SurfaceColors.Muted)
+                }
+            }
+        )
+    }
+
+    // Rename Dialog
+    renameEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { renameEntry = null },
+            containerColor = SurfaceColors.Card,
+            title = { Text("Umbenennen", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Foreground) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("Neuer Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameText.trim().isNotEmpty(),
+                    onClick = {
+                        val target = entry
+                        val nextName = renameText.trim()
+                        renameEntry = null
+                        onRenameItem(target, nextName)
+                    }
+                ) {
+                    Text("Speichern", color = SurfaceColors.Green, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameEntry = null }) {
+                    Text("Abbrechen", color = SurfaceColors.Muted)
+                }
+            }
+        )
+    }
+
+    // Delete Confirmation Dialog
+    if (deleteTargets.isNotEmpty()) {
+        val msg = if (deleteTargets.size == 1) {
+            "\"${deleteTargets.first().name}\" wirklich endgültig auf dem Surface löschen?"
+        } else {
+            "${deleteTargets.size} ausgewählte Einträge wirklich endgültig auf dem Surface löschen?"
+        }
+        AlertDialog(
+            onDismissRequest = { deleteTargets = emptyList() },
+            containerColor = SurfaceColors.Card,
+            title = { Text("Löschen bestätigen", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Red) },
+            text = { Text(msg, fontSize = 13.sp, color = SurfaceColors.Foreground) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val items = deleteTargets
+                        deleteTargets = emptyList()
+                        selectMode = false
+                        selectedPaths = emptySet()
+                        onDeleteItems(items)
+                    }
+                ) {
+                    Text("Löschen", color = SurfaceColors.Red, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargets = emptyList() }) {
+                    Text("Abbrechen", color = SurfaceColors.Muted)
+                }
+            }
+        )
+    }
+
+    // Create New Folder / File Dialog
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            containerColor = SurfaceColors.Card,
+            title = { Text("Neu erstellen", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Foreground) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ActionBtn("Ordner", if (createIsDir) SurfaceColors.Yellow else SurfaceColors.Muted, Modifier.weight(1f)) {
+                            createIsDir = true
+                        }
+                        ActionBtn("Datei", if (!createIsDir) SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
+                            createIsDir = false
+                        }
+                    }
+                    OutlinedTextField(
+                        value = createName,
+                        onValueChange = { createName = it },
+                        label = { Text(if (createIsDir) "Ordnername" else "Dateiname") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = createName.trim().isNotEmpty(),
+                    onClick = {
+                        val n = createName.trim()
+                        val isDir = createIsDir
+                        showCreateDialog = false
+                        if (isDir) onCreateFolder(n) else onCreateFile(n)
+                    }
+                ) {
+                    Text("Erstellen", color = SurfaceColors.Green, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) {
+                    Text("Abbrechen", color = SurfaceColors.Muted)
+                }
+            }
+        )
+    }
+
+    // Direct Path Jump Dialog
+    if (showPathDialog) {
+        AlertDialog(
+            onDismissRequest = { showPathDialog = false },
+            containerColor = SurfaceColors.Card,
+            title = { Text("Zu Pfad wechseln", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Foreground) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = pathInput,
+                        onValueChange = { pathInput = it },
+                        label = { Text("Pfad auf dem Surface") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        ActionBtn("/", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/" }
+                        ActionBtn("/etc", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/etc" }
+                        ActionBtn("/tmp", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/tmp" }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = pathInput.trim().isNotEmpty(),
+                    onClick = {
+                        val next = pathInput.trim()
+                        showPathDialog = false
+                        onNavigate(next)
+                    }
+                ) {
+                    Text("Öffnen", color = SurfaceColors.Accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPathDialog = false }) {
+                    Text("Abbrechen", color = SurfaceColors.Muted)
+                }
+            }
+        )
+    }
+
+    // Text Viewer / Editor Dialog
+    textEditorEntry?.let { entry ->
+        var editBuf by remember(entry.path, textEditorContent) { mutableStateOf(textEditorContent) }
+        AlertDialog(
+            onDismissRequest = onCloseTextEditor,
+            containerColor = SurfaceColors.Card,
+            title = {
+                Text(
+                    text = entry.name,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SurfaceColors.Foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = editBuf,
+                    onValueChange = { editBuf = it },
+                    textStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = SurfaceColors.Foreground
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 220.dp, max = 380.dp)
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = { onSaveTextEditor(entry, editBuf) }
+                ) {
+                    Text("Speichern", color = SurfaceColors.Green, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCloseTextEditor) {
+                    Text("Schließen", color = SurfaceColors.Muted)
+                }
+            }
+        )
     }
 }

@@ -90,8 +90,21 @@ data class RemoteFileEntry(
     val name: String,
     val path: String,
     val isDir: Boolean,
-    val sizeText: String
+    val sizeBytes: Long = 0L,
+    val sizeText: String = "",
+    val modifiedEpoch: Long = 0L,
+    val modifiedText: String = "",
+    val permissions: String = ""
 )
+
+enum class FileClipboardMode { COPY, MOVE }
+
+data class FileClipboard(
+    val mode: FileClipboardMode,
+    val items: List<RemoteFileEntry>
+)
+
+enum class FileSortMode { NAME, SIZE, DATE }
 
 data class RemoteFilesResult(
     val ok: Boolean = false,
