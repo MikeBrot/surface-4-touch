@@ -50,6 +50,8 @@ Danach das Widget **Surface Touch** auf dem Homescreen öffnen und ganz unten un
   - `surface-marvell-wake-fix.sh` – Marvell WLAN/BT Kernel-Optionen, NetworkManager & Standby-Wake-Hook
   - `surface-bt-audio-fix.sh` & `surface-audio-priority.sh` – PipeWire/WirePlumber Puffer & Audio-Priorisierung gegen Stottern
   - `install-auto-cool.sh` – Automatische CPU-Kühlung (Turbo/Profil) & optionaler Auto-Governor
+  - `surface-power-toggles.py` – Ein/Aus-Schalter für Voicebind/Whisper, Mikrofon-Visualizer und Chrome-Sparmodus (kein Tab-Preloading & kein Autoplay), auch direkt im Desktop-Widget integriert
+  - `optimize-jev-voice.sh` – Optimiert `jev-voice.service` / Whisper für das Surface Pro 4 (Push-to-Talk statt Always-On, `-t 2`, `Nice=15`, `CPUQuota=120%`, `MemoryHigh=350M`)
   - `surface-ssh-einrichten.sh` & `surface-port-freigeben.sh` – SSH- und `ufw`-Firewall-Einrichtung
   - `surface-diag.sh`, `surface-remote.py`, `surface-omarchy-menu.py`, `surface-omarchy-action.sh`, `surface-ls.py`, `surface-transfer.sh`, `surface-ask-agent.sh`, `surface-find-usb.py`, `surface-ssh-shell.sh` – Hilfsskripte für Omalauncher
 

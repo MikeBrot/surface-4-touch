@@ -18,6 +18,8 @@ install_user_tools() {
   install -m 755 "$REPO_DIR/scripts/surface-bt-audio-fix.sh" "$HOME/.local/bin/surface-bt-audio-fix"
   install -m 755 "$REPO_DIR/scripts/surface-audio-priority.sh" "$HOME/.local/bin/surface-audio-priority"
   install -m 755 "$REPO_DIR/scripts/surface-adb-bridge.sh" "$HOME/.local/bin/surface-adb-bridge"
+  install -m 755 "$REPO_DIR/scripts/surface-power-toggles.py" "$HOME/.local/bin/surface-power-toggles"
+  install -m 755 "$REPO_DIR/scripts/optimize-jev-voice.sh" "$HOME/.local/bin/optimize-jev-voice"
 
   install -m 644 "$REPO_DIR/desktop/surface-touch-widget.desktop" "$HOME/.local/share/applications/surface-touch-widget.desktop"
   install -m 644 "$REPO_DIR/desktop/systemd/surface-audio-priority.service" "$HOME/.config/systemd/user/surface-audio-priority.service"
@@ -25,6 +27,8 @@ install_user_tools() {
   install -m 644 "$REPO_DIR/desktop/systemd/surface-input-daemon.service" "$HOME/.config/systemd/user/surface-input-daemon.service"
   install -m 644 "$REPO_DIR/desktop/systemd/surface-adb-bridge.service" "$HOME/.config/systemd/user/surface-adb-bridge.service"
   install -m 644 "$REPO_DIR/desktop/systemd/surface-adb-bridge.timer" "$HOME/.config/systemd/user/surface-adb-bridge.timer"
+  mkdir -p "$HOME/.config/systemd/user/jev-voice.service.d"
+  install -m 644 "$REPO_DIR/desktop/systemd/jev-voice-surface-optimize.conf" "$HOME/.config/systemd/user/jev-voice.service.d/10-surface-optimize.conf"
 
   # Omarchy Bar Tray-Plugin installieren, falls Omarchy-Plugin-Ordner existiert
   if [[ -d "$HOME/.config/omarchy/plugins" ]] || [[ -d "$HOME/.config/omarchy" ]]; then

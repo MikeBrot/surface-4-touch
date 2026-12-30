@@ -3,6 +3,7 @@
 Surface Pro 4 Touch, CPU & Wireless Control Widget for Omarchy / Arch Linux.
 Clean dark touch-friendly desktop widget with compact & expanded modes.
 """
+import json
 import os
 import platform
 import shlex
@@ -102,6 +103,15 @@ def collect_status():
     usb_raw, _ = run_out(["lsblk", "-ndo", "NAME,SIZE,TRAN,MODEL"])
     usb_disks = [l.strip() for l in usb_raw.splitlines() if " usb " in f" {l} "]
 
+    toggles = {"voice": False, "mic_viz": False, "chrome_saver": False, "chrome_running": False}
+    tog_bin = os.path.expanduser("~/.local/bin/surface-power-toggles")
+    tog_raw, tog_rc = run_out([tog_bin, "status", "--json"], timeout=2)
+    if tog_rc == 0 and tog_raw:
+        try:
+            toggles.update(json.loads(tog_raw))
+        except Exception:
+            pass
+
     issues = []
     if not is_surface:
         issues.append("Falscher Kernel aktiv — in linux-surface neu starten")
@@ -146,6 +156,7 @@ def collect_status():
         "wifi_ssid": wifi_ssid,
         "bt_devs": bt_devs,
         "usb_disks": usb_disks,
+        "toggles": toggles,
         "issues": issues,
     }
 
@@ -400,6 +411,30 @@ class SurfaceWidgetApp(tk.Tk):
         ).pack(side="left")
         self._btn(crow3, "Auto anwenden", self.apply_auto_cool, bg="#78350F").pack(side="right")
 
+        # 3b. Hintergrund-Dienste & Chrome-Sparmodus (Ein / Aus)
+        c_svc = self._card(self.scroll_frame)
+        tk.Label(c_svc, text="DIENSTE & CHROME-SPARMODUS (EIN / AUS)", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 4))
+        self.lbl_svc_info = tk.Label(
+            c_svc,
+            text="Schaltet CPU-Fresser & Chrome-Preload/Autoplay direkt um.",
+            bg=CARD, fg=MUTED, font=("Sans", 8), justify="left", anchor="w", wraplength=300
+        )
+        self.lbl_svc_info.pack(fill="x", pady=(0, 6))
+
+        srow1 = tk.Frame(c_svc, bg=CARD)
+        srow1.pack(fill="x", pady=(0, 4))
+        self.btn_tog_voice = self._btn(srow1, "Voicebind: ...", lambda: self.run_toggle(["voice", "toggle"]))
+        self.btn_tog_voice.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.btn_tog_mic = self._btn(srow1, "Mic-Visualizer: ...", lambda: self.run_toggle(["mic-viz", "toggle"]))
+        self.btn_tog_mic.pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        srow2 = tk.Frame(c_svc, bg=CARD)
+        srow2.pack(fill="x", pady=(0, 4))
+        self.btn_tog_chrome = self._btn(srow2, "Chrome Kein Preload/Autoplay: ...", lambda: self.run_toggle(["chrome-saver", "toggle"]))
+        self.btn_tog_chrome.pack(fill="x")
+
+        self._btn(c_svc, "Alle Stromfresser AUS", lambda: self.run_toggle(["all-off"]), bg="#7F1D1D").pack(fill="x")
+
         # 4. WLAN, Bluetooth, USB & Standby
         c_net = self._card(self.scroll_frame)
         tk.Label(c_net, text="VERBINDUNGEN: WLAN, BLUETOOTH & USB", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 4))
@@ -634,6 +669,22 @@ class SurfaceWidgetApp(tk.Tk):
         cmd = f"bash /home/oparchy/.local/bin/install-auto-cool.sh {en} {tc} balanced"
         self.run_admin(cmd, f"Auto-Kühlung ({'AN ab ' + str(tc) + ' °C' if en == 'true' else 'AUS'}) gespeichert!")
 
+    def run_toggle(self, args):
+        self.var_msg.set("Schalte Option um...")
+        tog_bin = os.path.expanduser("~/.local/bin/surface-power-toggles")
+
+        def worker():
+            p = subprocess.run(
+                [tog_bin, *args],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            msg = (p.stdout or p.stderr or "Fertig").strip().splitlines()[-1]
+            self.after(0, lambda: (self.var_msg.set(msg[:85]), self.refresh_status()))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def run_admin(self, shell_cmd, ok_msg):
         self.var_msg.set("Führe Aktion aus (Passwortabfrage)...")
 
@@ -678,6 +729,23 @@ class SurfaceWidgetApp(tk.Tk):
         bt_txt = ", ".join(st["bt_devs"]) if st["bt_devs"] else "Keines"
         usb_txt = ", ".join(st["usb_disks"]) if st["usb_disks"] else "Keine"
         self.lbl_conn.config(text=f"WLAN: {st['wifi_ssid'] or 'Verbunden'}\nBluetooth: {bt_txt}\nUSB-Speicher: {usb_txt}")
+
+        togs = st.get("toggles", {})
+        v_on = bool(togs.get("voice"))
+        m_on = bool(togs.get("mic_viz"))
+        c_on = bool(togs.get("chrome_saver"))
+        self.btn_tog_voice.config(
+            text=f"Voicebind: {'AN' if v_on else 'AUS'}",
+            bg="#15803D" if v_on else "#22304A",
+        )
+        self.btn_tog_mic.config(
+            text=f"Mic-Visualizer: {'AN' if m_on else 'AUS'}",
+            bg="#15803D" if m_on else "#22304A",
+        )
+        self.btn_tog_chrome.config(
+            text=f"Chrome Kein Preload/Autoplay: {'AN' if c_on else 'AUS'}",
+            bg="#15803D" if c_on else "#78350F",
+        )
 
         if n_iss > 0:
             self.card_issues.config(highlightbackground=YELLOW)
