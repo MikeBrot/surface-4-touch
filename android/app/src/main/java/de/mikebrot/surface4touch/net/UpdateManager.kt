@@ -177,6 +177,7 @@ object UpdateManager {
                     activity?.finishAndRemoveTask()
                 }
             }
+            Unit
         }
     }
 
