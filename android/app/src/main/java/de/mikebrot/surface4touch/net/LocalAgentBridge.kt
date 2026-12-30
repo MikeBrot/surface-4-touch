@@ -314,7 +314,7 @@ class LocalAgentBridge(private val context: Context) {
                             .put("batPct", dg.batPct)
                             .put("acOnline", dg.acOnline)
                             .put("profile", dg.profile)
-                            .put("wifiSsid", dg.wifiSsid)
+                            .put("wifiSsid", dg.ssid)
                             .put("bt", dg.bt)
                             .put("marvellFix", dg.marvellFix)
                             .put("wakeHook", dg.wakeHook)
