@@ -1615,6 +1615,19 @@ private fun SurfaceTouchApp() {
                     },
                     onReleaseAll = {
                         scope.launch { ssh.sendInput(config, "/release_all", JSONObject()) }
+                    },
+                    onNunchuk = { sx, sy, tx, ty, c, z, shake ->
+                        scope.launch {
+                            val obj = JSONObject()
+                            if (sx != null) obj.put("sx", sx.toDouble())
+                            if (sy != null) obj.put("sy", sy.toDouble())
+                            if (tx != null) obj.put("tx", tx.toDouble())
+                            if (ty != null) obj.put("ty", ty.toDouble())
+                            if (c != null) obj.put("c", c)
+                            if (z != null) obj.put("z", z)
+                            if (shake) obj.put("shake", true)
+                            ssh.sendInput(config, "/nunchuk", obj)
+                        }
                     }
                 )
 

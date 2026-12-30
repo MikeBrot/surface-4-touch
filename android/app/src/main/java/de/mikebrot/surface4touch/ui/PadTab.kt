@@ -49,7 +49,8 @@ fun PadTab(
     onMouseBtn: (String, Boolean) -> Unit,
     onGameKey: (String, Boolean) -> Unit,
     onGameTap: (String) -> Unit,
-    onReleaseAll: () -> Unit
+    onReleaseAll: () -> Unit,
+    onNunchuk: (Float?, Float?, Float?, Float?, Boolean?, Boolean?, Boolean) -> Unit
 ) {
     var kbText by remember { mutableStateOf("") }
 
@@ -87,7 +88,11 @@ fun PadTab(
                     onClick = onClick,
                     onScroll = onScroll,
                     onKey = onKey,
-                    onMouseBtn = onMouseBtn
+                    onMouseBtn = onMouseBtn,
+                    onGameKey = onGameKey,
+                    onGameTap = onGameTap,
+                    onReleaseAll = onReleaseAll,
+                    onNunchuk = onNunchuk
                 )
             }
         } else if (padMode == "game") {

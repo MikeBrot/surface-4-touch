@@ -5,7 +5,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -25,7 +27,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -34,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -41,8 +47,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 @Composable
@@ -55,7 +66,11 @@ fun MagicMouseTab(
     onClick: (String) -> Unit,
     onScroll: (Int) -> Unit,
     onKey: (String) -> Unit,
-    onMouseBtn: (String, Boolean) -> Unit
+    onMouseBtn: (String, Boolean) -> Unit,
+    onGameKey: (String, Boolean) -> Unit,
+    onGameTap: (String) -> Unit,
+    onReleaseAll: () -> Unit,
+    onNunchuk: (sx: Float?, sy: Float?, tx: Float?, ty: Float?, c: Boolean?, z: Boolean?, shake: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val sensorManager = remember(context) {
@@ -65,55 +80,271 @@ fun MagicMouseTab(
         sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null ||
             sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED) != null
     }
+    val hasAccel = remember(sensorManager) {
+        sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null ||
+            sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION) != null
+    }
 
+    // Sub-mode: "magic" (Magic Mouse + Air-Mouse) or "nunchuk" (Wii Nunchuk Simulator)
+    var subMode by remember { mutableStateOf("magic") }
+
+    // Magic / Air-Mouse state
     var airToggleOn by remember { mutableStateOf(false) }
     var airHoldActive by remember { mutableStateOf(false) }
     val airRunning = padEnabled && hasGyro && (airToggleOn || airHoldActive)
 
+    // Nunchuk state
+    var nunchukOutMode by remember { mutableStateOf("analog") } // "analog", "wasd", "arrows", "mouse"
+    var shakeEnabled by remember { mutableStateOf(true) }
+    var tiltEnabled by remember { mutableStateOf(false) }
+    var stickX by remember { mutableFloatStateOf(0f) }
+    var stickY by remember { mutableFloatStateOf(0f) }
+    var tiltX by remember { mutableFloatStateOf(0f) }
+    var tiltY by remember { mutableFloatStateOf(0f) }
+    var shakeFlash by remember { mutableStateOf(false) }
+
+    // Track currently held directional keys for WASD / Arrows mode
+    var heldUp by remember { mutableStateOf(false) }
+    var heldDown by remember { mutableStateOf(false) }
+    var heldLeft by remember { mutableStateOf(false) }
+    var heldRight by remember { mutableStateOf(false) }
+
     val latestMoveDelta by rememberUpdatedState(onMoveDelta)
     val latestSens by rememberUpdatedState(magicSens)
+    val latestNunchuk by rememberUpdatedState(onNunchuk)
+    val latestGameKey by rememberUpdatedState(onGameKey)
+    val latestGameTap by rememberUpdatedState(onGameTap)
+    val latestClick by rememberUpdatedState(onClick)
+    val latestNunchukOut by rememberUpdatedState(nunchukOutMode)
+    val latestSubMode by rememberUpdatedState(subMode)
+    val latestShakeEnabled by rememberUpdatedState(shakeEnabled)
+    val latestTiltEnabled by rememberUpdatedState(tiltEnabled)
 
-    // Gyroscope + Gravity-projected Air-Mouse engine (works at any hand tilt without roll drift)
-    DisposableEffect(airRunning, sensorManager) {
-        if (!airRunning || sensorManager == null) {
+    fun syncDigitalDirections(x: Float, y: Float, mode: String) {
+        val upKey = if (mode == "wasd") "w" else "up"
+        val downKey = if (mode == "wasd") "s" else "down"
+        val leftKey = if (mode == "wasd") "a" else "left"
+        val rightKey = if (mode == "wasd") "d" else "right"
+        val dead = 0.32f
+        val wantUp = y < -dead
+        val wantDown = y > dead
+        val wantLeft = x < -dead
+        val wantRight = x > dead
+
+        if (wantUp != heldUp) {
+            heldUp = wantUp
+            latestGameKey(upKey, wantUp)
+        }
+        if (wantDown != heldDown) {
+            heldDown = wantDown
+            latestGameKey(downKey, wantDown)
+        }
+        if (wantLeft != heldLeft) {
+            heldLeft = wantLeft
+            latestGameKey(leftKey, wantLeft)
+        }
+        if (wantRight != heldRight) {
+            heldRight = wantRight
+            latestGameKey(rightKey, wantRight)
+        }
+    }
+
+    fun clearDigitalDirections(mode: String) {
+        val upKey = if (mode == "wasd") "w" else "up"
+        val downKey = if (mode == "wasd") "s" else "down"
+        val leftKey = if (mode == "wasd") "a" else "left"
+        val rightKey = if (mode == "wasd") "d" else "right"
+        if (heldUp) {
+            heldUp = false
+            latestGameKey(upKey, false)
+        }
+        if (heldDown) {
+            heldDown = false
+            latestGameKey(downKey, false)
+        }
+        if (heldLeft) {
+            heldLeft = false
+            latestGameKey(leftKey, false)
+        }
+        if (heldRight) {
+            heldRight = false
+            latestGameKey(rightKey, false)
+        }
+    }
+
+    fun triggerNunchukShake() {
+        if (!padEnabled) return
+        shakeFlash = true
+        when (latestNunchukOut) {
+            "analog" -> latestNunchuk(null, null, null, null, null, null, true)
+            "mouse" -> latestClick("double")
+            else -> latestGameTap("space")
+        }
+    }
+
+    LaunchedEffect(shakeFlash) {
+        if (shakeFlash) {
+            delay(280)
+            shakeFlash = false
+        }
+    }
+
+    // Continuous cursor glide when Nunchuk output mode is "mouse"
+    LaunchedEffect(padEnabled, subMode, nunchukOutMode) {
+        if (padEnabled && subMode == "nunchuk" && nunchukOutMode == "mouse") {
+            while (true) {
+                val sx = stickX
+                val sy = stickY
+                if (abs(sx) > 0.08f || abs(sy) > 0.08f) {
+                    val spd = latestSens * 5.5f
+                    latestMoveDelta(sx * spd, sy * spd)
+                }
+                delay(24)
+            }
+        }
+    }
+
+    // Clean up held keys & analog axes when leaving Nunchuk or disabling pad
+    DisposableEffect(Unit) {
+        onDispose {
+            onReleaseAll()
+        }
+    }
+
+    val nunchukMotionActive = padEnabled && subMode == "nunchuk" && hasAccel && (shakeEnabled || tiltEnabled)
+
+    // Gyroscope Air-Mouse + Nunchuk Accelerometer (Shake & Tilt) sensor engine
+    DisposableEffect(airRunning, nunchukMotionActive, sensorManager) {
+        if ((!airRunning && !nunchukMotionActive) || sensorManager == null) {
             onDispose { }
         } else {
-            val gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-                ?: sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)
+            val gyro = if (airRunning) {
+                sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+                    ?: sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)
+            } else null
             val gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
-                ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            val linAccelSensor = if (nunchukMotionActive) {
+                sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+            } else null
 
             var gx = 0f
             var gy = 0.707f
             var gz = 0.707f
-            var lastTs = 0L
+            var gravRawX = 0f
+            var gravRawY = 0f
+            var gravRawZ = 9.81f
+            var lastGyroTs = 0L
+            var lastShakeMs = 0L
+            var lastTiltSendMs = 0L
 
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
                     when (event.sensor.type) {
-                        Sensor.TYPE_GRAVITY, Sensor.TYPE_ACCELEROMETER -> {
+                        Sensor.TYPE_GRAVITY -> {
                             val x = event.values[0]
                             val y = event.values[1]
                             val z = event.values[2]
                             val len = sqrt(x * x + y * y + z * z)
                             if (len > 1f) {
-                                // Low-pass smooth normalized gravity vector
                                 val nx = x / len
                                 val ny = y / len
                                 val nz = z / len
                                 gx = gx * 0.8f + nx * 0.2f
                                 gy = gy * 0.8f + ny * 0.2f
                                 gz = gz * 0.8f + nz * 0.2f
+
+                                if (latestSubMode == "nunchuk" && latestTiltEnabled) {
+                                    // Phone roll (-nx) = horizontal tilt, pitch deviation from 45° = vertical tilt
+                                    val tx = (-nx * 1.45f).coerceIn(-1f, 1f)
+                                    val ty = ((nz - 0.65f) * 1.6f).coerceIn(-1f, 1f)
+                                    tiltX = tx
+                                    tiltY = ty
+                                    val now = SystemClock.elapsedRealtime()
+                                    if (now - lastTiltSendMs >= 45L) {
+                                        lastTiltSendMs = now
+                                        when (latestNunchukOut) {
+                                            "analog" -> latestNunchuk(null, null, tx, ty, null, null, false)
+                                            "wasd", "arrows" -> {
+                                                if (abs(stickX) < 0.12f && abs(stickY) < 0.12f) {
+                                                    syncDigitalDirections(tx, ty, latestNunchukOut)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Sensor.TYPE_LINEAR_ACCELERATION -> {
+                            if (latestSubMode == "nunchuk" && latestShakeEnabled) {
+                                val mag = sqrt(
+                                    event.values[0] * event.values[0] +
+                                        event.values[1] * event.values[1] +
+                                        event.values[2] * event.values[2]
+                                )
+                                val now = SystemClock.elapsedRealtime()
+                                if (mag > 10.5f && now - lastShakeMs > 380L) {
+                                    lastShakeMs = now
+                                    triggerNunchukShake()
+                                }
+                            }
+                        }
+
+                        Sensor.TYPE_ACCELEROMETER -> {
+                            val x = event.values[0]
+                            val y = event.values[1]
+                            val z = event.values[2]
+                            // High-pass / low-pass gravity separation fallback
+                            gravRawX = gravRawX * 0.82f + x * 0.18f
+                            gravRawY = gravRawY * 0.82f + y * 0.18f
+                            gravRawZ = gravRawZ * 0.82f + z * 0.18f
+
+                            if (gravitySensor == null) {
+                                val len = sqrt(gravRawX * gravRawX + gravRawY * gravRawY + gravRawZ * gravRawZ)
+                                if (len > 1f) {
+                                    val nx = gravRawX / len
+                                    val ny = gravRawY / len
+                                    val nz = gravRawZ / len
+                                    gx = nx
+                                    gy = ny
+                                    gz = nz
+                                    if (latestSubMode == "nunchuk" && latestTiltEnabled) {
+                                        val tx = (-nx * 1.45f).coerceIn(-1f, 1f)
+                                        val ty = ((nz - 0.65f) * 1.6f).coerceIn(-1f, 1f)
+                                        tiltX = tx
+                                        tiltY = ty
+                                        val now = SystemClock.elapsedRealtime()
+                                        if (now - lastTiltSendMs >= 45L) {
+                                            lastTiltSendMs = now
+                                            if (latestNunchukOut == "analog") {
+                                                latestNunchuk(null, null, tx, ty, null, null, false)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (linAccelSensor == null && latestSubMode == "nunchuk" && latestShakeEnabled) {
+                                val lx = x - gravRawX
+                                val ly = y - gravRawY
+                                val lz = z - gravRawZ
+                                val mag = sqrt(lx * lx + ly * ly + lz * lz)
+                                val now = SystemClock.elapsedRealtime()
+                                if (mag > 11.0f && now - lastShakeMs > 380L) {
+                                    lastShakeMs = now
+                                    triggerNunchukShake()
+                                }
                             }
                         }
 
                         Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> {
-                            if (lastTs == 0L) {
-                                lastTs = event.timestamp
+                            if (!airRunning) return
+                            if (lastGyroTs == 0L) {
+                                lastGyroTs = event.timestamp
                                 return
                             }
-                            val dt = ((event.timestamp - lastTs) / 1_000_000_000f).coerceIn(0.001f, 0.08f)
-                            lastTs = event.timestamp
+                            val dt = ((event.timestamp - lastGyroTs) / 1_000_000_000f).coerceIn(0.001f, 0.08f)
+                            lastGyroTs = event.timestamp
 
                             val wx = event.values[0]
                             val wy = event.values[1]
@@ -145,6 +376,12 @@ fun MagicMouseTab(
             if (gravitySensor != null) {
                 sensorManager.registerListener(listener, gravitySensor, SensorManager.SENSOR_DELAY_GAME)
             }
+            if (linAccelSensor != null) {
+                sensorManager.registerListener(listener, linAccelSensor, SensorManager.SENSOR_DELAY_GAME)
+            }
+            if (accelSensor != null && (gravitySensor == null || (nunchukMotionActive && linAccelSensor == null))) {
+                sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
+            }
             onDispose {
                 sensorManager.unregisterListener(listener)
             }
@@ -152,244 +389,563 @@ fun MagicMouseTab(
     }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Top control bar: Air-Mouse toggle + Sensitivity
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        // Sub-mode switcher: Magic / Air-Maus vs Wii Nunchuk Controller
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ActionBtn(
-                text = when {
-                    !padEnabled -> "Maus: AUS"
-                    !hasGyro -> "Kein Gyro"
-                    airToggleOn -> "● Air-Maus: AN"
-                    else -> "Air-Maus: AUS"
-                },
-                color = when {
-                    !padEnabled -> SurfaceColors.Red
-                    !hasGyro -> SurfaceColors.Muted
-                    airToggleOn -> SurfaceColors.Green
-                    else -> SurfaceColors.Accent
-                },
+                text = if (subMode == "magic") "● Magic / Air-Maus" else "Magic / Air-Maus",
+                color = if (subMode == "magic") SurfaceColors.Accent else SurfaceColors.Muted,
+                modifier = Modifier.weight(1f),
                 onClick = {
-                    if (!padEnabled) {
-                        onTogglePad()
-                    } else if (hasGyro) {
-                        airToggleOn = !airToggleOn
+                    if (subMode != "magic") {
+                        clearDigitalDirections(nunchukOutMode)
+                        stickX = 0f
+                        stickY = 0f
+                        subMode = "magic"
                     }
                 }
             )
-            listOf(2, 4, 6, 8).forEach { s ->
-                ActionBtn(
-                    text = "${s}x",
-                    color = if (magicSens == s) SurfaceColors.Accent else SurfaceColors.Muted,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSensChange(s) }
-                )
-            }
+            ActionBtn(
+                text = if (subMode == "nunchuk") "● Nunchuk" else "Nunchuk",
+                color = if (subMode == "nunchuk") SurfaceColors.Green else SurfaceColors.Muted,
+                modifier = Modifier.weight(1f),
+                onClick = { subMode = "nunchuk" }
+            )
         }
 
-        // Apple Magic Mouse Multi-Touch Surface (1-finger move, top-left/right click zones, 2-finger scroll & swipe)
-        Surface(
-            shape = RoundedCornerShape(36.dp),
-            color = when {
-                !padEnabled -> SurfaceColors.Red.copy(alpha = 0.08f)
-                airRunning -> SurfaceColors.Green.copy(alpha = 0.10f)
-                else -> SurfaceColors.Card
-            },
-            border = BorderStroke(
-                width = 1.8.dp,
-                color = when {
-                    !padEnabled -> SurfaceColors.Red
-                    airRunning -> SurfaceColors.Green
-                    else -> SurfaceColors.Accent
-                }
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .pointerInput(padEnabled, magicSens) {
-                    awaitEachGesture {
-                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+        if (subMode == "magic") {
+            // Top control bar: Air-Mouse toggle + Sensitivity
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ActionBtn(
+                    text = when {
+                        !padEnabled -> "Maus: AUS"
+                        !hasGyro -> "Kein Gyro"
+                        airToggleOn -> "● Air-Maus: AN"
+                        else -> "Air-Maus: AUS"
+                    },
+                    color = when {
+                        !padEnabled -> SurfaceColors.Red
+                        !hasGyro -> SurfaceColors.Muted
+                        airToggleOn -> SurfaceColors.Green
+                        else -> SurfaceColors.Accent
+                    },
+                    onClick = {
                         if (!padEnabled) {
-                            waitForUpOrCancellation()
-                            return@awaitEachGesture
+                            onTogglePad()
+                        } else if (hasGyro) {
+                            airToggleOn = !airToggleOn
                         }
+                    }
+                )
+                listOf(2, 4, 6, 8).forEach { s ->
+                    ActionBtn(
+                        text = "${s}x",
+                        color = if (magicSens == s) SurfaceColors.Accent else SurfaceColors.Muted,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSensChange(s) }
+                    )
+                }
+            }
 
-                        val startPos = firstDown.position
-                        var maxPointers = 1
-                        var totalDrag = 0f
-                        var scrollAcc = 0f
-                        var swipeXAcc = 0f
-                        var swipeTriggered = false
-                        var prevCentroid: Offset? = null
-                        var prevSinglePos = startPos
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val active = event.changes.filter { it.pressed }
-                            if (active.isEmpty()) break
-
-                            if (active.size > maxPointers) {
-                                maxPointers = active.size
-                                prevCentroid = null
+            // Apple Magic Mouse Multi-Touch Surface
+            Surface(
+                shape = RoundedCornerShape(36.dp),
+                color = when {
+                    !padEnabled -> SurfaceColors.Red.copy(alpha = 0.08f)
+                    airRunning -> SurfaceColors.Green.copy(alpha = 0.10f)
+                    else -> SurfaceColors.Card
+                },
+                border = BorderStroke(
+                    width = 1.8.dp,
+                    color = when {
+                        !padEnabled -> SurfaceColors.Red
+                        airRunning -> SurfaceColors.Green
+                        else -> SurfaceColors.Accent
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .pointerInput(padEnabled, magicSens) {
+                        awaitEachGesture {
+                            val firstDown = awaitFirstDown(requireUnconsumed = false)
+                            if (!padEnabled) {
+                                waitForUpOrCancellation()
+                                return@awaitEachGesture
                             }
 
-                            if (active.size == 1 && maxPointers == 1) {
-                                val c = active.first()
-                                val delta = c.position - prevSinglePos
-                                prevSinglePos = c.position
-                                totalDrag += hypot(delta.x, delta.y)
-                                if (totalDrag > 6f) {
-                                    c.consume()
-                                    onMoveDelta(delta.x * magicSens * 0.55f, delta.y * magicSens * 0.55f)
-                                }
-                            } else if (active.size >= 2) {
-                                var sumX = 0f
-                                var sumY = 0f
-                                active.forEach {
-                                    sumX += it.position.x
-                                    sumY += it.position.y
-                                }
-                                val centroid = Offset(sumX / active.size, sumY / active.size)
-                                val last = prevCentroid
-                                prevCentroid = centroid
-                                if (last != null) {
-                                    val dx = centroid.x - last.x
-                                    val dy = centroid.y - last.y
-                                    totalDrag += hypot(dx, dy)
-                                    active.forEach { it.consume() }
+                            val startPos = firstDown.position
+                            var maxPointers = 1
+                            var totalDrag = 0f
+                            var scrollAcc = 0f
+                            var swipeXAcc = 0f
+                            var swipeTriggered = false
+                            var prevCentroid: Offset? = null
+                            var prevSinglePos = startPos
 
-                                    if (abs(dy) >= abs(dx) * 0.8f) {
-                                        scrollAcc += dy
-                                        val step = 26f
-                                        while (abs(scrollAcc) >= step) {
-                                            val dir = if (scrollAcc > 0f) 1 else -1
-                                            onScroll(dir)
-                                            scrollAcc -= dir * step
-                                        }
-                                    } else if (!swipeTriggered) {
-                                        swipeXAcc += dx
-                                        if (abs(swipeXAcc) > 130f) {
-                                            swipeTriggered = true
-                                            onKey(if (swipeXAcc > 0f) "alt+Left" else "alt+Right")
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.filter { it.pressed }
+                                if (active.isEmpty()) break
+
+                                if (active.size > maxPointers) {
+                                    maxPointers = active.size
+                                    prevCentroid = null
+                                }
+
+                                if (active.size == 1 && maxPointers == 1) {
+                                    val c = active.first()
+                                    val delta = c.position - prevSinglePos
+                                    prevSinglePos = c.position
+                                    totalDrag += hypot(delta.x, delta.y)
+                                    if (totalDrag > 6f) {
+                                        c.consume()
+                                        onMoveDelta(delta.x * magicSens * 0.55f, delta.y * magicSens * 0.55f)
+                                    }
+                                } else if (active.size >= 2) {
+                                    var sumX = 0f
+                                    var sumY = 0f
+                                    active.forEach {
+                                        sumX += it.position.x
+                                        sumY += it.position.y
+                                    }
+                                    val centroid = Offset(sumX / active.size, sumY / active.size)
+                                    val last = prevCentroid
+                                    prevCentroid = centroid
+                                    if (last != null) {
+                                        val dx = centroid.x - last.x
+                                        val dy = centroid.y - last.y
+                                        totalDrag += hypot(dx, dy)
+                                        active.forEach { it.consume() }
+
+                                        if (abs(dy) >= abs(dx) * 0.8f) {
+                                            scrollAcc += dy
+                                            val step = 26f
+                                            while (abs(scrollAcc) >= step) {
+                                                val dir = if (scrollAcc > 0f) 1 else -1
+                                                onScroll(dir)
+                                                scrollAcc -= dir * step
+                                            }
+                                        } else if (!swipeTriggered) {
+                                            swipeXAcc += dx
+                                            if (abs(swipeXAcc) > 130f) {
+                                                swipeTriggered = true
+                                                onKey(if (swipeXAcc > 0f) "alt+Left" else "alt+Right")
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // Gesture ended: handle taps if minimal movement
-                        if (totalDrag < 18f && !swipeTriggered) {
-                            when {
-                                maxPointers >= 2 -> onClick("right")
-                                startPos.x > size.width * 0.52f && startPos.y < size.height * 0.48f -> onClick("right")
-                                else -> onClick("left")
+                            if (totalDrag < 18f && !swipeTriggered) {
+                                when {
+                                    maxPointers >= 2 -> onClick("right")
+                                    startPos.x > size.width * 0.52f && startPos.y < size.height * 0.48f -> onClick("right")
+                                    else -> onClick("left")
+                                }
                             }
                         }
                     }
-                }
-        ) {
-            Box(Modifier.fillMaxSize().padding(14.dp)) {
-                // Subtle Magic Mouse top Left / Right click zone guide
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(32.dp)
-                        .align(Alignment.TopCenter),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "LINKS-ZONE",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SurfaceColors.Muted.copy(alpha = 0.75f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(
+            ) {
+                Box(Modifier.fillMaxSize().padding(14.dp)) {
+                    Row(
                         modifier = Modifier
-                            .width(1.dp)
-                            .fillMaxHeight(0.75f)
-                            .background(SurfaceColors.Border)
-                    )
-                    Text(
-                        text = "RECHTS-ZONE",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = SurfaceColors.Muted.copy(alpha = 0.75f),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
+                            .fillMaxWidth()
+                            .height(32.dp)
+                            .align(Alignment.TopCenter),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "LINKS-ZONE",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SurfaceColors.Muted.copy(alpha = 0.75f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight(0.75f)
+                                .background(SurfaceColors.Border)
+                        )
+                        Text(
+                            text = "RECHTS-ZONE",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SurfaceColors.Muted.copy(alpha = 0.75f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                !padEnabled -> "MAGIC MOUSE AUS"
+                                airRunning -> "AIR-MAUS AKTIV"
+                                else -> "MAGIC MOUSE"
+                            },
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                !padEnabled -> SurfaceColors.Red
+                                airRunning -> SurfaceColors.Green
+                                else -> SurfaceColors.Accent
+                            }
+                        )
+                        Text(
+                            text = if (airRunning) {
+                                "Handy in der Luft bewegen wie eine Fernbedienung"
+                            } else {
+                                "1 Finger = Maus · 2 Finger = Scroll & Zurück/Vor"
+                            },
+                            fontSize = 12.sp,
+                            color = SurfaceColors.Muted,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Oben rechts oder 2 Finger tippen = Rechtsklick",
+                            fontSize = 11.sp,
+                            color = SurfaceColors.Muted.copy(alpha = 0.8f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+            // Thumb mouse buttons
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MagicHoldBtn(
+                    label = "LINKS / ZIEHEN",
+                    color = SurfaceColors.Green,
+                    modifier = Modifier.weight(1.4f),
+                    height = 52.dp,
+                    onDown = { if (padEnabled) onMouseBtn("left", true) },
+                    onUp = { if (padEnabled) onMouseBtn("left", false) }
+                )
+                ActionBtn("MITTE", SurfaceColors.Muted, Modifier.weight(0.75f)) {
+                    if (padEnabled) onClick("middle")
+                }
+                ActionBtn("RECHTS", SurfaceColors.Yellow, Modifier.weight(1f)) {
+                    if (padEnabled) onClick("right")
+                }
+            }
+
+            // Air-Mouse clutch + quick scroll + double click
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MagicHoldBtn(
+                    label = if (airHoldActive) "● AIR AKTIV" else "AIR HALTEN",
+                    color = if (hasGyro) SurfaceColors.Accent else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1.5f),
+                    height = 46.dp,
+                    onDown = { if (padEnabled && hasGyro) airHoldActive = true },
+                    onUp = { airHoldActive = false }
+                )
+                ActionBtn("2x", SurfaceColors.Accent) { if (padEnabled) onClick("double") }
+                ActionBtn("▲", SurfaceColors.Muted) { if (padEnabled) onScroll(3) }
+                ActionBtn("▼", SurfaceColors.Muted) { if (padEnabled) onScroll(-3) }
+            }
+        } else {
+            // ================= WII NUNCHUK CONTROLLER SIMULATOR =================
+            // Output mapping selector: Analog Gamepad / WASD / Pfeile / Maus
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(
+                    "analog" to "Analog",
+                    "wasd" to "WASD",
+                    "arrows" to "Pfeile",
+                    "mouse" to "Maus"
+                ).forEach { (id, lbl) ->
+                    ActionBtn(
+                        text = if (nunchukOutMode == id) "● $lbl" else lbl,
+                        color = if (nunchukOutMode == id) SurfaceColors.Accent else SurfaceColors.Muted,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            clearDigitalDirections(nunchukOutMode)
+                            stickX = 0f
+                            stickY = 0f
+                            nunchukOutMode = id
+                        }
                     )
                 }
+            }
 
-                // Center status & gesture guide
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
+            // Motion & Air-Pointer sensor toggles
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                ActionBtn(
+                    text = if (airToggleOn && hasGyro) "● Air-Zeiger" else "Air-Zeiger",
+                    color = if (airToggleOn && hasGyro) SurfaceColors.Green else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = { if (hasGyro) airToggleOn = !airToggleOn }
+                )
+                ActionBtn(
+                    text = if (shakeEnabled && hasAccel) "● Schütteln" else "Schütteln",
+                    color = if (shakeEnabled && hasAccel) SurfaceColors.Yellow else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = { if (hasAccel) shakeEnabled = !shakeEnabled }
+                )
+                ActionBtn(
+                    text = if (tiltEnabled && hasAccel) "● Neigen" else "Neigen",
+                    color = if (tiltEnabled && hasAccel) SurfaceColors.Accent else SurfaceColors.Muted,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (hasAccel) {
+                            tiltEnabled = !tiltEnabled
+                            if (!tiltEnabled) {
+                                tiltX = 0f
+                                tiltY = 0f
+                                clearDigitalDirections(nunchukOutMode)
+                                if (nunchukOutMode == "analog") {
+                                    onNunchuk(null, null, 0f, 0f, null, null, false)
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+
+            // Large Octagonal Wii Nunchuk Analog Thumbstick
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = when {
+                    !padEnabled -> SurfaceColors.Red.copy(alpha = 0.08f)
+                    shakeFlash -> SurfaceColors.Yellow.copy(alpha = 0.22f)
+                    else -> SurfaceColors.Card
+                },
+                border = BorderStroke(
+                    width = 1.8.dp,
+                    color = when {
+                        !padEnabled -> SurfaceColors.Red
+                        shakeFlash -> SurfaceColors.Yellow
+                        else -> SurfaceColors.Green
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .pointerInput(padEnabled, nunchukOutMode) {
+                        var lastSendMs = 0L
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (!padEnabled) {
+                                waitForUpOrCancellation()
+                                return@awaitEachGesture
+                            }
+
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val maxR = (min(size.width, size.height) * 0.36f).coerceAtLeast(48f)
+
+                            fun updateStick(pos: Offset, forceSend: Boolean = false) {
+                                val dx = pos.x - cx
+                                val dy = pos.y - cy
+                                val dist = hypot(dx, dy)
+                                val clamped = min(dist, maxR)
+                                val nx = if (dist > 0.001f) (dx / dist) * (clamped / maxR) else 0f
+                                val ny = if (dist > 0.001f) (dy / dist) * (clamped / maxR) else 0f
+                                stickX = nx
+                                stickY = ny
+
+                                when (nunchukOutMode) {
+                                    "analog" -> {
+                                        val now = SystemClock.elapsedRealtime()
+                                        if (forceSend || now - lastSendMs >= 33L) {
+                                            lastSendMs = now
+                                            onNunchuk(nx, ny, null, null, null, null, false)
+                                        }
+                                    }
+                                    "wasd", "arrows" -> syncDigitalDirections(nx, ny, nunchukOutMode)
+                                }
+                            }
+
+                            updateStick(down.position, forceSend = true)
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.firstOrNull { it.pressed } ?: break
+                                active.consume()
+                                updateStick(active.position)
+                            }
+
+                            // Spring back to center on release
+                            stickX = 0f
+                            stickY = 0f
+                            when (nunchukOutMode) {
+                                "analog" -> onNunchuk(0f, 0f, null, null, null, null, false)
+                                "wasd", "arrows" -> clearDigitalDirections(nunchukOutMode)
+                            }
+                        }
+                    }
+            ) {
+                Box(Modifier.fillMaxSize().padding(12.dp)) {
+                    // Header info
                     Text(
                         text = when {
-                            !padEnabled -> "MAGIC MOUSE AUS"
-                            airRunning -> "AIR-MAUS AKTIV"
-                            else -> "MAGIC MOUSE"
+                            !padEnabled -> "NUNCHUK AUS"
+                            shakeFlash -> "⚡ SCHÜTTELN!"
+                            else -> "WII NUNCHUK · ${nunchukOutMode.uppercase()}"
                         },
-                        fontSize = 16.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
                             !padEnabled -> SurfaceColors.Red
-                            airRunning -> SurfaceColors.Green
-                            else -> SurfaceColors.Accent
-                        }
-                    )
-                    Text(
-                        text = if (airRunning) {
-                            "Handy in der Luft bewegen wie eine Fernbedienung"
-                        } else {
-                            "1 Finger = Maus · 2 Finger = Scroll & Zurück/Vor"
+                            shakeFlash -> SurfaceColors.Yellow
+                            else -> SurfaceColors.Green
                         },
-                        fontSize = 12.sp,
-                        color = SurfaceColors.Muted,
-                        textAlign = TextAlign.Center
+                        modifier = Modifier.align(Alignment.TopCenter)
                     )
+
+                    // Octagonal Gate + Analog Thumbstick Canvas
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val outerR = min(size.width, size.height) * 0.36f
+                        val knobR = outerR * 0.34f
+
+                        // Octagonal Wii Nunchuk gate path
+                        val octPath = Path()
+                        for (i in 0 until 8) {
+                            val angle = (i * 45.0 + 22.5) * PI / 180.0
+                            val px = center.x + (outerR * cos(angle)).toFloat()
+                            val py = center.y + (outerR * sin(angle)).toFloat()
+                            if (i == 0) octPath.moveTo(px, py) else octPath.lineTo(px, py)
+                        }
+                        octPath.close()
+
+                        drawPath(
+                            path = octPath,
+                            color = SurfaceColors.Accent.copy(alpha = 0.08f)
+                        )
+                        drawPath(
+                            path = octPath,
+                            color = SurfaceColors.Accent.copy(alpha = 0.55f),
+                            style = Stroke(width = 3f)
+                        )
+
+                        // Deadzone circle & crosshair
+                        drawCircle(
+                            color = SurfaceColors.Border,
+                            radius = outerR * 0.28f,
+                            center = center,
+                            style = Stroke(width = 1.5f)
+                        )
+                        drawLine(
+                            color = SurfaceColors.Border.copy(alpha = 0.6f),
+                            start = Offset(center.x - outerR * 0.78f, center.y),
+                            end = Offset(center.x + outerR * 0.78f, center.y),
+                            strokeWidth = 1.5f
+                        )
+                        drawLine(
+                            color = SurfaceColors.Border.copy(alpha = 0.6f),
+                            start = Offset(center.x, center.y - outerR * 0.78f),
+                            end = Offset(center.x, center.y + outerR * 0.78f),
+                            strokeWidth = 1.5f
+                        )
+
+                        // Movable Thumbstick knob
+                        val knobCenter = Offset(
+                            center.x + stickX * outerR,
+                            center.y + stickY * outerR
+                        )
+                        drawLine(
+                            color = SurfaceColors.Green.copy(alpha = 0.55f),
+                            start = center,
+                            end = knobCenter,
+                            strokeWidth = 6f
+                        )
+                        drawCircle(
+                            color = SurfaceColors.Green.copy(alpha = 0.30f),
+                            radius = knobR * 1.18f,
+                            center = knobCenter
+                        )
+                        drawCircle(
+                            color = SurfaceColors.Green,
+                            radius = knobR,
+                            center = knobCenter
+                        )
+                        drawCircle(
+                            color = SurfaceColors.Card,
+                            radius = knobR * 0.42f,
+                            center = knobCenter
+                        )
+                    }
+
+                    // Bottom telemetry hint
                     Text(
-                        text = "Oben rechts oder 2 Finger tippen = Rechtsklick",
+                        text = "Stick ${"%.2f".format(stickX)}, ${"%.2f".format(stickY)}" +
+                            if (tiltEnabled) " · Neigung ${"%.1f".format(tiltX)}/${"%.1f".format(tiltY)}" else "",
                         fontSize = 11.sp,
-                        color = SurfaceColors.Muted.copy(alpha = 0.8f),
-                        textAlign = TextAlign.Center
+                        color = SurfaceColors.Muted,
+                        modifier = Modifier.align(Alignment.BottomCenter)
                     )
                 }
             }
-        }
 
-        // Thumb mouse buttons (hold Left for drag-and-drop while pointing in air!)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MagicHoldBtn(
-                label = "LINKS / ZIEHEN",
-                color = SurfaceColors.Green,
-                modifier = Modifier.weight(1.4f),
-                height = 52.dp,
-                onDown = { if (padEnabled) onMouseBtn("left", true) },
-                onUp = { if (padEnabled) onMouseBtn("left", false) }
-            )
-            ActionBtn("MITTE", SurfaceColors.Muted, Modifier.weight(0.75f)) {
-                if (padEnabled) onClick("middle")
+            // Classic Wii Nunchuk Z & C triggers + Shake & Stop
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MagicHoldBtn(
+                    label = "Z-TASTE",
+                    color = SurfaceColors.Accent,
+                    modifier = Modifier.weight(1.35f),
+                    height = 56.dp,
+                    onDown = {
+                        if (padEnabled) {
+                            when (nunchukOutMode) {
+                                "analog" -> onNunchuk(null, null, null, null, null, true, false)
+                                "mouse" -> onMouseBtn("left", true)
+                                "arrows" -> onGameKey("enter", true)
+                                else -> onGameKey("shift", true)
+                            }
+                        }
+                    },
+                    onUp = {
+                        if (padEnabled) {
+                            when (nunchukOutMode) {
+                                "analog" -> onNunchuk(null, null, null, null, null, false, false)
+                                "mouse" -> onMouseBtn("left", false)
+                                "arrows" -> onGameKey("enter", false)
+                                else -> onGameKey("shift", false)
+                            }
+                        }
+                    }
+                )
+                MagicHoldBtn(
+                    label = "C-TASTE",
+                    color = SurfaceColors.Yellow,
+                    modifier = Modifier.weight(1.1f),
+                    height = 56.dp,
+                    onDown = {
+                        if (padEnabled) {
+                            when (nunchukOutMode) {
+                                "analog" -> onNunchuk(null, null, null, null, true, null, false)
+                                "mouse" -> onMouseBtn("right", true)
+                                else -> onGameKey("c", true)
+                            }
+                        }
+                    },
+                    onUp = {
+                        if (padEnabled) {
+                            when (nunchukOutMode) {
+                                "analog" -> onNunchuk(null, null, null, null, false, null, false)
+                                "mouse" -> onMouseBtn("right", false)
+                                else -> onGameKey("c", false)
+                            }
+                        }
+                    }
+                )
+                ActionBtn("⚡", SurfaceColors.Green, Modifier.height(56.dp)) {
+                    triggerNunchukShake()
+                }
+                ActionBtn("STOP", SurfaceColors.Red, Modifier.height(56.dp)) {
+                    clearDigitalDirections(nunchukOutMode)
+                    stickX = 0f
+                    stickY = 0f
+                    tiltX = 0f
+                    tiltY = 0f
+                    onReleaseAll()
+                }
             }
-            ActionBtn("RECHTS", SurfaceColors.Yellow, Modifier.weight(1f)) {
-                if (padEnabled) onClick("right")
-            }
-        }
-
-        // Air-Mouse clutch + quick scroll + double click
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            MagicHoldBtn(
-                label = if (airHoldActive) "● AIR AKTIV" else "AIR HALTEN",
-                color = if (hasGyro) SurfaceColors.Accent else SurfaceColors.Muted,
-                modifier = Modifier.weight(1.5f),
-                height = 46.dp,
-                onDown = { if (padEnabled && hasGyro) airHoldActive = true },
-                onUp = { airHoldActive = false }
-            )
-            ActionBtn("2x", SurfaceColors.Accent) { if (padEnabled) onClick("double") }
-            ActionBtn("▲", SurfaceColors.Muted) { if (padEnabled) onScroll(3) }
-            ActionBtn("▼", SurfaceColors.Muted) { if (padEnabled) onScroll(-3) }
         }
     }
 }
