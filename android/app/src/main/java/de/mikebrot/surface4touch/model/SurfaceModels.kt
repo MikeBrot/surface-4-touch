@@ -138,3 +138,20 @@ data class ScreenDimensions(
     val width: Int = 1368,
     val height: Int = 912
 )
+
+data class LiveStreamSettings(
+    val mode: String = "live",       // "live" | "still"
+    val speed: String = "fast",      // "eco" (1fps) | "medium" (3fps) | "fast" (6fps) | "max"
+    val quality: String = "medium",  // "low" | "medium" | "high" | "ultra"
+    val inputMode: String = "mouse", // "mouse" | "touch"
+    val audioEnabled: Boolean = false,
+    val audioQuality: String = "normal", // "eco" (22k mono) | "normal" (44k stereo) | "hd" (48k stereo)
+    val audioBuffer: String = "normal",  // "low" | "normal" | "stable"
+    val muteSurfaceOnAudio: Boolean = true
+)
+
+data class AuthPromptInfo(
+    val address: String,
+    val title: String,
+    val appClass: String
+)

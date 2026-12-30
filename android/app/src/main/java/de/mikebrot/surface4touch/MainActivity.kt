@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +18,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,18 +45,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import de.mikebrot.surface4touch.model.AppUpdateInfo
+import de.mikebrot.surface4touch.model.AuthPromptInfo
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
 import de.mikebrot.surface4touch.model.DiscoveredHost
 import de.mikebrot.surface4touch.model.FileClipboard
 import de.mikebrot.surface4touch.model.FileClipboardMode
+import de.mikebrot.surface4touch.model.LiveStreamSettings
 import de.mikebrot.surface4touch.model.MonitorStatus
 import de.mikebrot.surface4touch.model.OmarchyMenuResult
 import de.mikebrot.surface4touch.model.RemoteFileEntry
 import de.mikebrot.surface4touch.model.RemoteFilesResult
 import de.mikebrot.surface4touch.model.ScreenDimensions
 import de.mikebrot.surface4touch.model.TouchSettings
+import de.mikebrot.surface4touch.net.AudioStreamManager
 import de.mikebrot.surface4touch.net.SshManager
 import de.mikebrot.surface4touch.net.UpdateManager
 import de.mikebrot.surface4touch.ui.ActionBtn
@@ -105,9 +113,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SurfaceTouchApp() {
     val context = LocalContext.current
+    val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("surface4touch", Context.MODE_PRIVATE) }
     val ssh = remember { SshManager() }
+    val audioStream = remember { AudioStreamManager() }
     val appVersion = remember {
         try {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
@@ -117,7 +127,10 @@ private fun SurfaceTouchApp() {
     }
 
     DisposableEffect(Unit) {
-        onDispose { ssh.disconnect() }
+        onDispose {
+            audioStream.stop()
+            ssh.disconnect()
+        }
     }
 
     var config by remember { mutableStateOf(loadConfig(prefs)) }
@@ -159,11 +172,21 @@ private fun SurfaceTouchApp() {
     var padSending by remember { mutableStateOf(false) }
 
     // Remote Live tab state
-    var liveStreaming by remember { mutableStateOf(false) }
-    var liveHighQuality by remember { mutableStateOf(false) }
+    var liveSettings by remember { mutableStateOf(loadLiveSettings(prefs)) }
+    var liveFullscreen by remember { mutableStateOf(false) }
+    var liveTopMin by remember { mutableStateOf(prefs.getBoolean("liveTopMin", false)) }
+    var liveBottomMin by remember { mutableStateOf(prefs.getBoolean("liveBottomMin", false)) }
     var liveFrameBytes by remember { mutableStateOf<ByteArray?>(null) }
     var screenDims by remember { mutableStateOf(ScreenDimensions()) }
-    var liveMsg by remember { mutableStateOf("Tippe auf Live AN oder Bild — danach direkt auf den Bildschirm tippen") }
+    var liveMsg by remember { mutableStateOf("Wischen = Maus · Tippen = Klick · 2 Finger = Zoom") }
+    var audioMsg by remember { mutableStateOf("") }
+    var liveVibeDraft by remember { mutableStateOf("") }
+    var liveVibeTarget by remember { mutableStateOf(prefs.getString("liveVibeTarget", "type") ?: "type") }
+    var liveVibeRunning by remember { mutableStateOf(false) }
+    var liveVibeOutput by remember { mutableStateOf("") }
+    var authPrompt by remember { mutableStateOf<AuthPromptInfo?>(null) }
+    var dismissedAuthAddr by remember { mutableStateOf("") }
+    var voiceDestination by remember { mutableStateOf("term") }
 
     // Files tab state
     var remoteDir by remember { mutableStateOf(prefs.getString("remoteDir", "/home/${config.user}") ?: "/home/${config.user}") }
@@ -237,7 +260,7 @@ private fun SurfaceTouchApp() {
         scope.launch {
             ssh.sendInput(config, "/move", JSONObject().put("dx", mx).put("dy", my))
             padSending = false
-            if (padEnabled && activeTab == "pad" && (abs(padAccX) >= 2f || abs(padAccY) >= 2f)) {
+            if (padEnabled && (activeTab == "pad" || activeTab == "live") && (abs(padAccX) >= 2f || abs(padAccY) >= 2f)) {
                 pumpPadMoves()
             }
         }
@@ -310,40 +333,129 @@ private fun SurfaceTouchApp() {
         }
     }
 
-    // Remote Live continuous stream while on Remote Live tab
-    LaunchedEffect(activeTab, liveStreaming, liveHighQuality, config) {
-        if (activeTab == "live" && hasCredentials(config)) {
-            screenDims = ssh.fetchScreenDimensions(config)
-            if (!liveStreaming && liveFrameBytes == null) {
-                liveMsg = "Lade ersten Frame..."
-                val f = ssh.captureLiveFrame(config, 0.35f, 58)
-                if (f != null) {
-                    liveFrameBytes = f
-                    liveMsg = "Vorschau (${screenDims.width}x${screenDims.height}) · Tippen zum Klicken"
-                }
+    // Handle Android Back button to exit Landscape Fullscreen cleanly
+    BackHandler(enabled = liveFullscreen) {
+        liveFullscreen = false
+    }
+
+    // Apply Landscape orientation & immersive bars when Remote Live Fullscreen is active
+    DisposableEffect(activeTab, liveFullscreen) {
+        val fs = activeTab == "live" && liveFullscreen
+        activity?.let { act ->
+            act.requestedOrientation = if (fs) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
-            while (activeTab == "live" && liveStreaming) {
-                val scale = if (liveHighQuality) 0.50f else 0.32f
-                val qual = if (liveHighQuality) 75 else 52
-                val frame = ssh.captureLiveFrame(config, scale, qual)
-                if (frame != null) {
-                    liveFrameBytes = frame
-                    liveMsg = "Live (${screenDims.width}x${screenDims.height}) · Tippen zum Klicken"
-                } else {
-                    liveMsg = "Kein Bild empfangen — SSH/grim prüfen"
-                    delay(1200)
+            val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+            if (fs) {
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (fs) {
+                activity?.let { act ->
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    WindowCompat.getInsetsController(act.window, act.window.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
                 }
-                delay(if (liveHighQuality) 350 else 180)
             }
         }
     }
 
-    // Android native speech recognizer for Vibe Term
+    // Remote Live high-speed persistent stream (or single still frame)
+    LaunchedEffect(activeTab, liveSettings.mode, liveSettings.speed, liveSettings.quality, config) {
+        if (activeTab == "live" && hasCredentials(config)) {
+            screenDims = ssh.fetchScreenDimensions(config)
+            val (scale, qual) = liveQualityParams(liveSettings.quality)
+            if (liveSettings.mode == "still") {
+                if (liveFrameBytes == null) {
+                    liveMsg = "Lade Standbild..."
+                    val f = ssh.captureLiveFrame(config, scale, qual)
+                    if (f != null) {
+                        liveFrameBytes = f
+                        liveMsg = "Standbild (${screenDims.width}x${screenDims.height})"
+                    } else {
+                        liveMsg = "Kein Bild empfangen — SSH/grim prüfen"
+                    }
+                }
+            } else {
+                val minIntervalMs = liveSpeedIntervalMs(liveSettings.speed)
+                liveMsg = "Verbinde schnellen Live-Stream..."
+                while (activeTab == "live" && liveSettings.mode == "live") {
+                    var frames = 0
+                    ssh.streamLiveFrames(config, scale, qual, minIntervalMs) { bytes ->
+                        liveFrameBytes = bytes
+                        frames++
+                        if (frames == 1 || frames % 12 == 0) {
+                            liveMsg = "Live (${screenDims.width}x${screenDims.height} · ${liveSettings.speed}/${liveSettings.quality})"
+                        }
+                    }
+                    if (activeTab == "live" && liveSettings.mode == "live") {
+                        liveMsg = "Stream neu verbinden..."
+                        delay(800)
+                    }
+                }
+            }
+        }
+    }
+
+    // Live Linux Audio Streaming (PipeWire -> Android AudioTrack)
+    LaunchedEffect(activeTab, liveSettings.audioEnabled, liveSettings.audioQuality, liveSettings.audioBuffer, liveSettings.muteSurfaceOnAudio, config) {
+        if (activeTab == "live" && liveSettings.audioEnabled && hasCredentials(config)) {
+            if (liveSettings.muteSurfaceOnAudio) {
+                ssh.setSurfaceAudioMuted(config, true)
+            }
+            try {
+                audioStream.streamLoop(
+                    cfg = config,
+                    audioQuality = liveSettings.audioQuality,
+                    audioBuffer = liveSettings.audioBuffer,
+                    onStatus = { audioMsg = it }
+                )
+            } finally {
+                audioStream.stop()
+                audioMsg = ""
+                if (liveSettings.muteSurfaceOnAudio) {
+                    ssh.setSurfaceAudioMuted(config, false)
+                }
+            }
+        } else {
+            audioStream.stop()
+            audioMsg = ""
+        }
+    }
+
+    // Automatic Linux Admin / Polkit Password Prompt Watcher while in Remote Live
+    LaunchedEffect(activeTab, config) {
+        if (activeTab == "live" && hasCredentials(config)) {
+            while (activeTab == "live") {
+                val detected = ssh.detectAuthPrompt(config)
+                if (detected != null) {
+                    if (detected.address != dismissedAuthAddr && authPrompt == null) {
+                        authPrompt = detected
+                    }
+                } else {
+                    if (dismissedAuthAddr.isNotEmpty()) dismissedAuthAddr = ""
+                }
+                delay(1500)
+            }
+        }
+    }
+
+    // Android native speech recognizer shared by Vibe Term & Remote Live
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
-                vibePromptDraft = if (vibePromptDraft.isBlank()) spoken else "$vibePromptDraft $spoken"
+                if (voiceDestination == "live") {
+                    liveVibeDraft = if (liveVibeDraft.isBlank()) spoken else "$liveVibeDraft $spoken"
+                } else {
+                    vibePromptDraft = if (vibePromptDraft.isBlank()) spoken else "$vibePromptDraft $spoken"
+                }
             }
         }
     }
@@ -402,43 +514,55 @@ private fun SurfaceTouchApp() {
         }
     }
 
+    val isEdgeFullscreen = activeTab == "live" && liveFullscreen
+
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = if (isEdgeFullscreen) {
+            Modifier.fillMaxSize()
+        } else {
+            Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy(if (isEdgeFullscreen) 0.dp else 8.dp)
     ) {
-        // Top 6-Tab Switcher (2 crisp rows of 3) — Version badge lives only in Status header
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                ActionBtn("Status", if (activeTab == "status") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
-                    activeTab = "status"
-                    refreshAll()
-                }
-                ActionBtn("Supermenü", if (activeTab == "menu") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
-                    activeTab = "menu"
-                    menuMsg = "Supermenü auf dem Surface geöffnet"
-                    scope.launch {
-                        ssh.runOmarchyAction(config, "summon", menuParent)
-                        refreshMenu(menuParent, menuQuery)
+        // Top 6-Tab Switcher (hidden in Landscape Fullscreen) — Version badge lives only in Status header
+        if (!isEdgeFullscreen) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ActionBtn("Status", if (activeTab == "status") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
+                        liveFullscreen = false
+                        activeTab = "status"
+                        refreshAll()
+                    }
+                    ActionBtn("Supermenü", if (activeTab == "menu") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
+                        liveFullscreen = false
+                        activeTab = "menu"
+                        menuMsg = "Supermenü auf dem Surface geöffnet"
+                        scope.launch {
+                            ssh.runOmarchyAction(config, "summon", menuParent)
+                            refreshMenu(menuParent, menuQuery)
+                        }
+                    }
+                    ActionBtn("Pad", if (activeTab == "pad") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
+                        liveFullscreen = false
+                        activeTab = "pad"
                     }
                 }
-                ActionBtn("Pad", if (activeTab == "pad") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
-                    activeTab = "pad"
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                ActionBtn("Remote Live", if (activeTab == "live") SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
-                    activeTab = "live"
-                    liveStreaming = true
-                }
-                ActionBtn("Files", if (activeTab == "files") SurfaceColors.Yellow else SurfaceColors.Muted, Modifier.weight(1f)) {
-                    activeTab = "files"
-                    refreshFiles(remoteDir)
-                }
-                ActionBtn("Vibe Term", if (activeTab == "term") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
-                    activeTab = "term"
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ActionBtn("Remote Live", if (activeTab == "live") SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {
+                        activeTab = "live"
+                    }
+                    ActionBtn("Files", if (activeTab == "files") SurfaceColors.Yellow else SurfaceColors.Muted, Modifier.weight(1f)) {
+                        liveFullscreen = false
+                        activeTab = "files"
+                        refreshFiles(remoteDir)
+                    }
+                    ActionBtn("Vibe Term", if (activeTab == "term") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
+                        liveFullscreen = false
+                        activeTab = "term"
+                    }
                 }
             }
         }
@@ -955,43 +1079,73 @@ private fun SurfaceTouchApp() {
                 )
 
                 "live" -> RemoteLiveTab(
-                    liveStreaming = liveStreaming,
-                    highQuality = liveHighQuality,
+                    settings = liveSettings,
+                    isFullscreen = liveFullscreen,
+                    topMinimized = liveTopMin,
+                    bottomMinimized = liveBottomMin,
                     frameBytes = liveFrameBytes,
                     screenDims = screenDims,
                     liveMsg = liveMsg,
-                    onToggleLive = {
-                        liveStreaming = !liveStreaming
-                        liveMsg = if (liveStreaming) "Live-Stream gestartet..." else "Live-Stream pausiert"
+                    audioMsg = audioMsg,
+                    vibeDraft = liveVibeDraft,
+                    vibeTarget = liveVibeTarget,
+                    vibeRunning = liveVibeRunning,
+                    vibeLastOutput = liveVibeOutput,
+                    authPrompt = authPrompt,
+                    hasSavedSudoPassword = config.effectiveSudoPassword.isNotEmpty(),
+                    onSettingsChange = { updated ->
+                        liveSettings = updated
+                        saveLiveSettings(prefs, updated)
+                    },
+                    onToggleFullscreen = {
+                        liveFullscreen = !liveFullscreen
+                    },
+                    onToggleTopMinimized = {
+                        liveTopMin = !liveTopMin
+                        prefs.edit().putBoolean("liveTopMin", liveTopMin).apply()
+                    },
+                    onToggleBottomMinimized = {
+                        liveBottomMin = !liveBottomMin
+                        prefs.edit().putBoolean("liveBottomMin", liveBottomMin).apply()
                     },
                     onRefreshOnce = {
                         scope.launch {
-                            liveMsg = "Lade Einzelbild..."
+                            liveMsg = "Lade Standbild..."
                             screenDims = ssh.fetchScreenDimensions(config)
-                            val scale = if (liveHighQuality) 0.50f else 0.35f
-                            val qual = if (liveHighQuality) 75 else 58
+                            val (scale, qual) = liveQualityParams(liveSettings.quality)
                             val f = ssh.captureLiveFrame(config, scale, qual)
                             if (f != null) {
                                 liveFrameBytes = f
-                                liveMsg = "Aktualisiert (${screenDims.width}x${screenDims.height})"
+                                liveMsg = "Standbild aktualisiert (${screenDims.width}x${screenDims.height})"
                             } else {
                                 liveMsg = "Bild konnte nicht geladen werden"
                             }
                         }
                     },
-                    onToggleQuality = {
-                        liveHighQuality = !liveHighQuality
-                        liveMsg = if (liveHighQuality) "Qualität: Scharf" else "Qualität: Schnell"
+                    onMoveMouseDelta = { dx, dy ->
+                        padAccX += dx
+                        padAccY += dy
+                        pumpPadMoves()
+                    },
+                    onClickAtCursor = { button ->
+                        scope.launch {
+                            ssh.sendInput(config, "/click", JSONObject().put("button", button))
+                            liveMsg = "Maus-Klick ($button)"
+                            if (liveSettings.mode == "still") {
+                                delay(220)
+                                val (scale, qual) = liveQualityParams(liveSettings.quality)
+                                ssh.captureLiveFrame(config, scale, qual)?.let { liveFrameBytes = it }
+                            }
+                        }
                     },
                     onTapScreen = { x, y, button ->
                         scope.launch {
-                            liveMsg = "Klick ($button) bei $x, $y"
+                            liveMsg = "Touch ($button) bei $x, $y"
                             ssh.tapAtScreenPoint(config, x, y, button)
-                            if (!liveStreaming) {
+                            if (liveSettings.mode == "still") {
                                 delay(220)
-                                ssh.captureLiveFrame(config, if (liveHighQuality) 0.50f else 0.35f, if (liveHighQuality) 75 else 58)?.let {
-                                    liveFrameBytes = it
-                                }
+                                val (scale, qual) = liveQualityParams(liveSettings.quality)
+                                ssh.captureLiveFrame(config, scale, qual)?.let { liveFrameBytes = it }
                             }
                         }
                     },
@@ -1001,12 +1155,89 @@ private fun SurfaceTouchApp() {
                             liveMsg = if (ok) "Aktion ausgeführt: $act" else "Aktion fehlgeschlagen: $act"
                         }
                     },
-                    onTypeText = { text, enter ->
-                        scope.launch {
-                            ssh.sendInput(config, "/type", JSONObject().put("text", text))
-                            if (enter) ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
-                            liveMsg = "Eingetippt: $text"
+                    onVibeDraftChange = { liveVibeDraft = it },
+                    onVibeTargetChange = { nextT ->
+                        liveVibeTarget = nextT
+                        prefs.edit().putString("liveVibeTarget", nextT).apply()
+                    },
+                    onVibeVoiceClick = {
+                        voiceDestination = "live"
+                        try {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.GERMAN.toLanguageTag())
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Remote Live / Antigravity sprechen...")
+                            }
+                            voiceLauncher.launch(intent)
+                        } catch (_: Throwable) {
+                            liveVibeOutput = "Keine Android-Spracherkennung gefunden."
                         }
+                    },
+                    onVibeSubmit = { text ->
+                        scope.launch {
+                            when (liveVibeTarget) {
+                                "agy" -> {
+                                    liveVibeRunning = true
+                                    liveVibeOutput = "Antigravity arbeitet..."
+                                    terminalOutput += "\n[agy @ Live] $text\n"
+                                    val full = "export PATH=\"\$HOME/.local/state/omarchy/agent-accounts/bin:\$HOME/.local/share/mise/shims:\$HOME/.local/bin:\$PATH\"; agy ${ssh.shQuote(text)}"
+                                    val res = ssh.exec(config, full, timeoutMs = 120000)
+                                    val combined = (res.stdout.ifBlank { res.stderr }).trim()
+                                    if (combined.isNotBlank()) terminalOutput += "$combined\n"
+                                    liveVibeOutput = combined.lines().lastOrNull()?.take(140) ?: "Antigravity fertig (Exit ${res.exitCode})"
+                                    liveVibeRunning = false
+                                }
+                                "ssh" -> {
+                                    liveVibeRunning = true
+                                    liveVibeOutput = "Führe Befehl aus..."
+                                    terminalOutput += "\n$ $text\n"
+                                    val res = ssh.exec(config, text, timeoutMs = 30000)
+                                    val combined = (res.stdout.ifBlank { res.stderr }).trim()
+                                    if (combined.isNotBlank()) terminalOutput += "$combined\n"
+                                    liveVibeOutput = combined.lines().lastOrNull()?.take(140) ?: "Fertig (Exit ${res.exitCode})"
+                                    liveVibeRunning = false
+                                }
+                                else -> {
+                                    ssh.sendInput(config, "/type", JSONObject().put("text", text))
+                                    ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
+                                    liveVibeOutput = "Eingetippt: $text"
+                                }
+                            }
+                        }
+                    },
+                    onOpenManualAuth = {
+                        authPrompt = AuthPromptInfo(
+                            address = "manual_${System.currentTimeMillis()}",
+                            title = "Passwort direkt in die aktive Linux-Abfrage senden",
+                            appClass = "manual"
+                        )
+                    },
+                    onSendAuthPassword = { pw ->
+                        val addr = authPrompt?.address.orEmpty()
+                        dismissedAuthAddr = addr
+                        authPrompt = null
+                        scope.launch {
+                            ssh.sendInput(config, "/type", JSONObject().put("text", pw))
+                            ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
+                            liveMsg = "Admin-Passwort gesendet"
+                        }
+                    },
+                    onSendSavedSudoPassword = {
+                        val saved = config.effectiveSudoPassword
+                        val addr = authPrompt?.address.orEmpty()
+                        dismissedAuthAddr = addr
+                        authPrompt = null
+                        if (saved.isNotEmpty()) {
+                            scope.launch {
+                                ssh.sendInput(config, "/type", JSONObject().put("text", saved))
+                                ssh.sendInput(config, "/key", JSONObject().put("key", "Return"))
+                                liveMsg = "Gespeichertes Sudo-Passwort gesendet"
+                            }
+                        }
+                    },
+                    onDismissAuth = {
+                        dismissedAuthAddr = authPrompt?.address.orEmpty()
+                        authPrompt = null
                     }
                 )
 
@@ -1285,6 +1516,7 @@ private fun SurfaceTouchApp() {
                         prefs.edit().putString("agentName", it).apply()
                     },
                     onVoiceInputClick = {
+                        voiceDestination = "term"
                         try {
                             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -1461,4 +1693,43 @@ private fun saveTouch(prefs: android.content.SharedPreferences, t: TouchSettings
         .putBoolean("stylusEnabled", t.stylusEnabled)
         .putBoolean("touchEnabled", t.touchEnabled)
         .apply()
+}
+
+private fun loadLiveSettings(prefs: android.content.SharedPreferences): LiveStreamSettings {
+    return LiveStreamSettings(
+        mode = prefs.getString("live_mode", "live") ?: "live",
+        speed = prefs.getString("live_speed", "fast") ?: "fast",
+        quality = prefs.getString("live_quality", "medium") ?: "medium",
+        inputMode = prefs.getString("live_inputMode", "mouse") ?: "mouse",
+        audioEnabled = false,
+        audioQuality = prefs.getString("live_audioQuality", "normal") ?: "normal",
+        audioBuffer = prefs.getString("live_audioBuffer", "normal") ?: "normal",
+        muteSurfaceOnAudio = prefs.getBoolean("live_muteSurfaceOnAudio", true)
+    )
+}
+
+private fun saveLiveSettings(prefs: android.content.SharedPreferences, s: LiveStreamSettings) {
+    prefs.edit()
+        .putString("live_mode", s.mode)
+        .putString("live_speed", s.speed)
+        .putString("live_quality", s.quality)
+        .putString("live_inputMode", s.inputMode)
+        .putString("live_audioQuality", s.audioQuality)
+        .putString("live_audioBuffer", s.audioBuffer)
+        .putBoolean("live_muteSurfaceOnAudio", s.muteSurfaceOnAudio)
+        .apply()
+}
+
+private fun liveQualityParams(quality: String): Pair<Float, Int> = when (quality) {
+    "low" -> 0.25f to 42
+    "high" -> 0.50f to 74
+    "ultra" -> 0.68f to 86
+    else -> 0.36f to 58
+}
+
+private fun liveSpeedIntervalMs(speed: String): Long = when (speed) {
+    "eco" -> 1000L
+    "medium" -> 330L
+    "max" -> 0L
+    else -> 150L
 }

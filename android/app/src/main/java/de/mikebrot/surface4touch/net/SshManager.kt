@@ -4,6 +4,7 @@ import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
+import de.mikebrot.surface4touch.model.AuthPromptInfo
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
 import de.mikebrot.surface4touch.model.DiscoveredHost
@@ -13,10 +14,13 @@ import de.mikebrot.surface4touch.model.OmarchyMenuResult
 import de.mikebrot.surface4touch.model.RemoteFileEntry
 import de.mikebrot.surface4touch.model.RemoteFilesResult
 import de.mikebrot.surface4touch.model.ScreenDimensions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -24,6 +28,8 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -496,6 +502,115 @@ print(json.dumps({"ok": True, "parent": parent, "parentLabel": parent_label, "up
         val s = String.format(Locale.US, "%.2f", scale)
         val cmd = "$ENV_PREFIX grim -s $s -t jpeg -q $quality - 2>/dev/null || grim -s $s -t png -"
         return execRawBytes(cfg, cmd, timeoutMs = 8000)
+    }
+
+    /**
+     * High-speed persistent SSH live frame stream using a single open exec channel.
+     * Avoids per-frame SSH/shell startup overhead for smooth real-time screen viewing.
+     */
+    suspend fun streamLiveFrames(
+        cfg: ConnectionConfig,
+        scale: Float,
+        quality: Int,
+        minIntervalMs: Long,
+        onFrame: (ByteArray) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val s = String.format(Locale.US, "%.2f", scale)
+        val delaySec = String.format(Locale.US, "%.3f", minIntervalMs / 1000.0)
+        val py = """
+import struct, subprocess, sys, time
+scale = "$s"
+qual = "$quality"
+min_dt = $delaySec
+out = sys.stdout.buffer
+use_jpeg = True
+while True:
+    t0 = time.monotonic()
+    cmd = ["grim", "-s", scale, "-t", "jpeg", "-q", qual, "-"] if use_jpeg else ["grim", "-s", scale, "-t", "png", "-"]
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4)
+        data = r.stdout
+        if (r.returncode != 0 or not data) and use_jpeg:
+            use_jpeg = False
+            r = subprocess.run(["grim", "-s", scale, "-t", "png", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4)
+            data = r.stdout
+        if data:
+            out.write(struct.pack(">I", len(data)))
+            out.write(data)
+            out.flush()
+    except BrokenPipeError:
+        break
+    except Exception:
+        time.sleep(0.3)
+    dt = time.monotonic() - t0
+    if min_dt > dt:
+        time.sleep(min_dt - dt)
+""".trimIndent()
+
+        var ch: ChannelExec? = null
+        try {
+            val sess = ensureSession(cfg)
+            ch = sess.openChannel("exec") as ChannelExec
+            ch.setCommand("$ENV_PREFIX python3 -u -c ${shQuote(py)}")
+            val din = DataInputStream(ch.inputStream)
+            ch.connect(5000)
+
+            while (currentCoroutineContext().isActive && !ch.isClosed) {
+                val len = try {
+                    din.readInt()
+                } catch (_: EOFException) {
+                    break
+                }
+                if (len <= 0 || len > 12 * 1024 * 1024) break
+                val bytes = ByteArray(len)
+                din.readFully(bytes)
+                onFrame(bytes)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+        } finally {
+            try {
+                ch?.disconnect()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    suspend fun detectAuthPrompt(cfg: ConnectionConfig): AuthPromptInfo? {
+        val py = """
+import json, subprocess
+try:
+    out = subprocess.check_output(["hyprctl", "activewindow", "-j"], text=True, timeout=2)
+    w = json.loads(out)
+    cls = (w.get("class") or w.get("initialClass") or "").strip()
+    title = (w.get("title") or w.get("initialTitle") or "").strip()
+    addr = (w.get("address") or "").strip()
+    low = (cls + " " + title).lower()
+    keys = ("polkit", "pinentry", "authenticat", "authentifiz", "passwort", "password", "berechtigung", "sudo")
+    if addr and any(k in low for k in keys):
+        print(json.dumps({"addr": addr, "title": title, "cls": cls}, ensure_ascii=False))
+except Exception:
+    pass
+""".trimIndent()
+        val res = exec(cfg, "$ENV_PREFIX python3 -c ${shQuote(py)}", timeoutMs = 3000)
+        if (res.exitCode != 0 || res.stdout.isBlank()) return null
+        return try {
+            val j = JSONObject(res.stdout.trim())
+            val addr = j.optString("addr", "")
+            if (addr.isBlank()) null else AuthPromptInfo(
+                address = addr,
+                title = j.optString("title", "Admin-Authentifizierung"),
+                appClass = j.optString("cls", "")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun setSurfaceAudioMuted(cfg: ConnectionConfig, muted: Boolean): Boolean {
+        val v = if (muted) "1" else "0"
+        return exec(cfg, "$ENV_PREFIX wpctl set-mute @DEFAULT_AUDIO_SINK@ $v >/dev/null 2>&1", timeoutMs = 4000).exitCode == 0
     }
 
     suspend fun fetchScreenDimensions(cfg: ConnectionConfig): ScreenDimensions {

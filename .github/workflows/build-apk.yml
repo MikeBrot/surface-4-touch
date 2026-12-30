@@ -46,23 +46,23 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.0.0.apk
+          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.0.1.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Surface4Touch-APK
-          path: Surface4Touch-v2.0.0.apk
+          path: Surface4Touch-v2.0.1.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.0.0"
+          TAG="v2.0.1"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Surface4Touch-v2.0.0.apk --clobber
+            gh release upload "$TAG" Surface4Touch-v2.0.1.apk --clobber
           else
-            gh release create "$TAG" Surface4Touch-v2.0.0.apk \
-              --title "Surface 4 Touch v2.0.0 (Android APK)" \
-              --notes "Signierte Android-APK v2.0.0: Status-Header mit Versionsanzeige & eingebautem GitHub-Update-Installer, minimierbare Bereiche im Status-Tab (Akku, Touch-Fokus, Prozessor u. a.), Game-Controller integriert im Pad-Tab, neuer Tab Remote Live (Live-Bildschirm mit direktem Antippen + Schnellsteuerung für Lautstärke, Helligkeit, Medien & Workspaces), Vibe Term (Omarchy Linux Prompt mit Spracheingabe, KI-Agent, Live-Tippen & SSH) sowie Bildvorschau & ZIP/Entpacken im Dateimanager."
+            gh release create "$TAG" Surface4Touch-v2.0.1.apk \
+              --title "Surface 4 Touch v2.0.1 (Android APK)" \
+              --notes "Signierte Android-APK v2.0.1: Remote Live mit Vollbild-Landscape, Pinch-to-Zoom & Zoom-Kontrollen, minimierbarer oberer und unterer Steuerleiste, natürlicher Maus- & Direkt-Touch-Steuerung (Wischen = Maus ohne Klick, 1x Tippen = Klick, 2x = Doppelklick, Halten = Rechts), schnellem persistentem Live-Stream vs. Standbild mit Geschwindigkeits- & Bildqualitäts-Einstellung, Live Linux-Audio-Streaming (PipeWire -> Handy) samt Audio-Einstellungen, integrierter Vibe/Antigravity/Voice-Leiste sowie automatischem Admin-Passwort-Popup bei Polkit/Sudo-Abfragen."
           fi
