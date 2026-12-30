@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+"use strict";
+
+const fs = require("fs");
+const http = require("http");
+
+const DESC_PATHS = [
+  "/sdcard/Download/Surface4Touch/bridge.json",
+  "/storage/emulated/0/Download/Surface4Touch/bridge.json",
+];
+
+function loadBridge() {
+  for (const p of DESC_PATHS) {
+    try {
+      const raw = fs.readFileSync(p, "utf8");
+      const j = JSON.parse(raw);
+      return { port: j.port || 8797, token: j.token || "" };
+    } catch (_) {}
+  }
+  return { port: 8797, token: "" };
+}
+
+function request(method, path, bodyObj, rawOut) {
+  const { port, token } = loadBridge();
+  const payload = bodyObj ? Buffer.from(JSON.stringify(bodyObj), "utf8") : null;
+  const headers = {};
+  if (token) headers["X-Bridge-Token"] = token;
+  if (payload) {
+    headers["Content-Type"] = "application/json";
+    headers["Content-Length"] = payload.length;
+  }
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port, method, path, headers, timeout: 25000 },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const buf = Buffer.concat(chunks);
+          if (rawOut) return resolve({ status: res.statusCode, buf, contentType: res.headers["content-type"] || "" });
+          const text = buf.toString("utf8");
+          try {
+            resolve({ status: res.statusCode, json: JSON.parse(text) });
+          } catch (_) {
+            resolve({ status: res.statusCode, text });
+          }
+        });
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error("Bridge timeout (127.0.0.1:" + port + ")"));
+    });
+    req.on("error", (err) => reject(err));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function usage() {
+  console.log(`surface-ctl — Steuerung des Surface/PC über die Surface 4 Touch Hintergrund-Bridge (127.0.0.1:8797)
+
+Befehle:
+  surface-ctl health                         Bridge-Status prüfen
+  surface-ctl status                         Live-Status, Akku, CPU & Screen-Größe
+  surface-ctl connect                        Automatisch verbinden (ADB, USB, WLAN)
+  surface-ctl screen                         Aktives Fenster & alle offenen Fenster
+  surface-ctl shot [datei]                   Screenshot speichern (Standard: /tmp/surface-shot.jpg)
+  surface-ctl tap <x> <y> [left|right|double] Auf Bildschirmposition klicken
+  surface-ctl click [left|right|double]      Am aktuellen Mauszeiger klicken
+  surface-ctl move <dx> <dy>                 Mauszeiger relativ bewegen
+  surface-ctl scroll <dy>                    Scrollen (negativ = runter, positiv = hoch)
+  surface-ctl type [--enter] <text...>       Text tippen (optional mit Enter)
+  surface-ctl key <taste>                    Taste senden (z. B. Return, Escape, BackSpace, Tab)
+  surface-ctl action <name>                  Schnellaktion (vol_up, vol_down, vol_mute, bright_up,
+                                             bright_dn, media_play, ws_prev, ws_next, fullscreen,
+                                             close, lock, menu, terminal)
+  surface-ctl menu [suche...]                Omarchy Supermenü abfragen/durchsuchen
+  surface-ctl menu-open [arg]                Omarchy Supermenü auf dem Surface öffnen
+  surface-ctl exec [--sudo] <befehl...>      Shell-Befehl auf dem Surface ausführen
+  surface-ctl files [ordner]                 Dateien auf dem Surface auflisten
+  surface-ctl open <pfad_oder_url>           Datei, Ordner oder URL auf dem Surface öffnen
+  surface-ctl agent <agy|claude|opencode> <prompt...>  KI-Agent auf dem Surface starten`);
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const cmd = args[0];
+  if (!cmd || cmd === "-h" || cmd === "--help" || cmd === "help") {
+    usage();
+    process.exit(0);
+  }
+
+  try {
+    let r;
+    switch (cmd) {
+      case "health":
+        r = await request("GET", "/health");
+        break;
+      case "status":
+        r = await request("GET", "/status");
+        break;
+      case "connect":
+        r = await request("POST", "/connect", {});
+        break;
+      case "screen":
+        r = await request("GET", "/screen");
+        break;
+      case "shot": {
+        const outFile = args[1] || "/tmp/surface-shot.jpg";
+        r = await request("GET", "/screenshot?scale=0.6&quality=78", null, true);
+        if (r.status !== 200) {
+          console.error(r.buf.toString("utf8"));
+          process.exit(1);
+        }
+        fs.writeFileSync(outFile, r.buf);
+        console.log(JSON.stringify({ ok: true, path: outFile, bytes: r.buf.length, contentType: r.contentType }));
+        return;
+      }
+      case "tap":
+        r = await request("POST", "/tap", { x: Number(args[1]), y: Number(args[2]), button: args[3] || "left" });
+        break;
+      case "click":
+        r = await request("POST", "/click", { button: args[1] || "left" });
+        break;
+      case "move":
+        r = await request("POST", "/move", { dx: Number(args[1] || 0), dy: Number(args[2] || 0) });
+        break;
+      case "scroll":
+        r = await request("POST", "/scroll", { dy: Number(args[1] || -3) });
+        break;
+      case "type": {
+        let enter = false;
+        let rest = args.slice(1);
+        if (rest[0] === "--enter") {
+          enter = true;
+          rest = rest.slice(1);
+        }
+        r = await request("POST", "/type", { text: rest.join(" "), enter });
+        break;
+      }
+      case "key":
+        r = await request("POST", "/key", { key: args[1] || "" });
+        break;
+      case "action":
+        r = await request("POST", "/action", { action: args[1] || "" });
+        break;
+      case "menu":
+        r = await request("POST", "/menu", { query: args.slice(1).join(" ") });
+        break;
+      case "menu-open":
+        r = await request("POST", "/menu", { action: "summon", arg: args[1] || "root" });
+        break;
+      case "exec": {
+        let sudo = false;
+        let rest = args.slice(1);
+        if (rest[0] === "--sudo") {
+          sudo = true;
+          rest = rest.slice(1);
+        }
+        r = await request("POST", "/exec", { cmd: rest.join(" "), sudo });
+        break;
+      }
+      case "files": {
+        const dir = args[1] ? "?dir=" + encodeURIComponent(args[1]) : "";
+        r = await request("GET", "/files" + dir);
+        break;
+      }
+      case "open":
+        r = await request("POST", "/open", { path: args.slice(1).join(" ") });
+        break;
+      case "agent":
+        r = await request("POST", "/agent", { agent: args[1] || "agy", prompt: args.slice(2).join(" ") });
+        break;
+      default:
+        console.error("Unbekannter Befehl:", cmd);
+        usage();
+        process.exit(2);
+    }
+
+    if (r.json !== undefined) {
+      console.log(JSON.stringify(r.json, null, 2));
+      process.exit(r.status >= 200 && r.status < 300 && r.json.ok !== false ? 0 : 1);
+    } else {
+      console.log(r.text || "");
+      process.exit(r.status >= 200 && r.status < 300 ? 0 : 1);
+    }
+  } catch (err) {
+    console.error("Surface-Bridge nicht erreichbar (läuft Surface 4 Touch mit Hintergrund + KI-Bridge?):", err.message);
+    process.exit(1);
+  }
+}
+
+main();

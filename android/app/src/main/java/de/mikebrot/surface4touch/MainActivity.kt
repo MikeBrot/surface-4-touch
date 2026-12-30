@@ -184,6 +184,7 @@ private fun SurfaceTouchApp() {
     var config by remember { mutableStateOf(loadConfig(prefs)) }
     var connectionEnabled by remember { mutableStateOf(prefs.getBoolean("connectionEnabled", true)) }
     var backgroundModeEnabled by remember { mutableStateOf(prefs.getBoolean("backgroundModeEnabled", true)) }
+    var agentBridgeEnabled by remember { mutableStateOf(prefs.getBoolean("agentBridgeEnabled", true)) }
     var batteryUnrestricted by remember {
         mutableStateOf(
             (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
@@ -660,15 +661,15 @@ private fun SurfaceTouchApp() {
         }
     }
 
-    // Keep Android Foreground Service running while backgroundModeEnabled & connectionEnabled
-    LaunchedEffect(connectionEnabled, backgroundModeEnabled, status.online, status.hostname, config.host, config.connMode) {
+    // Keep Android Foreground Service & local AI Bridge running while backgroundModeEnabled & connectionEnabled
+    LaunchedEffect(connectionEnabled, backgroundModeEnabled, agentBridgeEnabled, status.online, status.hostname, config.host, config.connMode) {
         if (connectionEnabled && backgroundModeEnabled) {
             val label = if (status.online) {
                 "Verbunden mit ${status.hostname.ifBlank { config.host }} (${config.connMode})"
             } else {
                 "Hintergrundbetrieb aktiv (${config.connMode} · ${config.host})"
             }
-            SurfaceBackgroundService.startOrUpdate(context, label)
+            SurfaceBackgroundService.startOrUpdate(context, label, agentBridgeEnabled)
         } else {
             SurfaceBackgroundService.stop(context)
         }
@@ -957,6 +958,7 @@ private fun SurfaceTouchApp() {
                     discoveredHosts = discoveredHosts,
                     autoConnectBusy = autoConnectBusy,
                     backgroundModeEnabled = backgroundModeEnabled,
+                    agentBridgeEnabled = agentBridgeEnabled,
                     batteryUnrestricted = batteryUnrestricted,
                     chargeLimit = chargeLimit,
                     chargeAlertOn = chargeAlertOn,
@@ -1253,6 +1255,20 @@ private fun SurfaceTouchApp() {
                             statusMsg = "Hintergrundbetrieb deaktiviert"
                         } else {
                             statusMsg = "Hintergrundbetrieb aktiviert (Vordergrund-Dienst + WakeLock)"
+                        }
+                    },
+                    onToggleAgentBridge = {
+                        val next = !agentBridgeEnabled
+                        agentBridgeEnabled = next
+                        prefs.edit().putBoolean("agentBridgeEnabled", next).apply()
+                        if (next && !backgroundModeEnabled) {
+                            backgroundModeEnabled = true
+                            prefs.edit().putBoolean("backgroundModeEnabled", true).apply()
+                        }
+                        statusMsg = if (next) {
+                            "KI-Bridge aktiviert (lokal auf 127.0.0.1:8797)"
+                        } else {
+                            "KI-Bridge deaktiviert"
                         }
                     },
                     onRequestBatteryUnrestricted = {

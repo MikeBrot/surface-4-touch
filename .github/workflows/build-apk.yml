@@ -46,23 +46,23 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.0.7.apk
+          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.0.8.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Surface4Touch-APK
-          path: Surface4Touch-v2.0.7.apk
+          path: Surface4Touch-v2.0.8.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.0.7"
+          TAG="v2.0.8"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Surface4Touch-v2.0.7.apk --clobber
+            gh release upload "$TAG" Surface4Touch-v2.0.8.apk --clobber
           else
-            gh release create "$TAG" Surface4Touch-v2.0.7.apk \
-              --title "Surface 4 Touch v2.0.7 (Android APK)" \
-              --notes "Signierte Android-APK v2.0.7: Echter Android Vordergrund-Dienst (Foreground Service mit WakeLock & Low-Latency WifiLock) für stabilen Hintergrundbetrieb von Verbindung, Linux-Audio und Dateiübertragungen sowie Direkt-Button für die uneingeschränkte Android Akku-Freigabe."
+            gh release create "$TAG" Surface4Touch-v2.0.8.apk \
+              --title "Surface 4 Touch v2.0.8 (Android APK)" \
+              --notes "Signierte Android-APK v2.0.8: Lokale KI-Bridge auf 127.0.0.1:8797 im Hintergrund-Dienst mit Token-Schutz und Schalter in der App — ermöglicht Omalauncher Voice-Agents direkte Steuerung von Surface/PC (Status, Screenshots, Fensterliste, Tippen/Klicken/Tasten, Supermenü, Befehle, Dateien und Agent-Start) komplett im Hintergrund."
           fi

@@ -63,6 +63,7 @@ fun StatusTab(
     discoveredHosts: List<DiscoveredHost>,
     autoConnectBusy: Boolean,
     backgroundModeEnabled: Boolean,
+    agentBridgeEnabled: Boolean,
     batteryUnrestricted: Boolean,
     chargeLimit: Int,
     chargeAlertOn: Boolean,
@@ -101,6 +102,7 @@ fun StatusTab(
     onSwitchAdbCable: () -> Unit,
     onToggleAutoCable: () -> Unit,
     onToggleBackgroundMode: () -> Unit,
+    onToggleAgentBridge: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
     onAdbPair: (String, String) -> Unit,
     onAdbConnect: (String) -> Unit,
@@ -692,12 +694,19 @@ fun StatusTab(
                     onClick = onToggleBackgroundMode
                 )
                 ActionBtn(
-                    text = if (batteryUnrestricted) "✓ Akku: Frei" else "Akku-Freigabe öffnen",
-                    color = if (batteryUnrestricted) SurfaceColors.Green else SurfaceColors.Yellow,
+                    text = if (agentBridgeEnabled && backgroundModeEnabled) "KI-Bridge: AN" else "KI-Bridge: AUS",
+                    color = if (agentBridgeEnabled && backgroundModeEnabled) SurfaceColors.Green else SurfaceColors.Muted,
                     modifier = Modifier.weight(1f),
-                    onClick = onRequestBatteryUnrestricted
+                    onClick = onToggleAgentBridge
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            ActionBtn(
+                text = if (batteryUnrestricted) "✓ Android Akku-Freigabe: Uneingeschränkt" else "Akku-Freigabe für Hintergrund öffnen",
+                color = if (batteryUnrestricted) SurfaceColors.Green else SurfaceColors.Yellow,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onRequestBatteryUnrestricted
+            )
             Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ActionBtn(

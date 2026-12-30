@@ -28,6 +28,7 @@ class SurfaceBackgroundService : Service() {
         const val ACTION_START_OR_UPDATE = "de.mikebrot.surface4touch.action.BG_START"
         const val ACTION_STOP = "de.mikebrot.surface4touch.action.BG_STOP"
         const val EXTRA_STATUS_TEXT = "status_text"
+        const val EXTRA_BRIDGE_ENABLED = "bridge_enabled"
 
         @Volatile
         var running: Boolean = false
@@ -36,11 +37,12 @@ class SurfaceBackgroundService : Service() {
         @Volatile
         var onUserStopped: (() -> Unit)? = null
 
-        fun startOrUpdate(context: Context, statusText: String) {
+        fun startOrUpdate(context: Context, statusText: String, bridgeEnabled: Boolean = true) {
             try {
                 val intent = Intent(context, SurfaceBackgroundService::class.java).apply {
                     action = ACTION_START_OR_UPDATE
                     putExtra(EXTRA_STATUS_TEXT, statusText)
+                    putExtra(EXTRA_BRIDGE_ENABLED, bridgeEnabled)
                 }
                 ContextCompat.startForegroundService(context, intent)
             } catch (_: Throwable) {
@@ -60,16 +62,19 @@ class SurfaceBackgroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var agentBridge: LocalAgentBridge? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
         acquireLocks()
+        agentBridge = LocalAgentBridge(applicationContext)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             running = false
+            agentBridge?.stop()
             try {
                 onUserStopped?.invoke()
             } catch (_: Throwable) {
@@ -79,9 +84,23 @@ class SurfaceBackgroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val text = intent?.getStringExtra(EXTRA_STATUS_TEXT)
+        val prefs = getSharedPreferences("surface4touch", Context.MODE_PRIVATE)
+        val bridgeEnabled = if (intent != null && intent.hasExtra(EXTRA_BRIDGE_ENABLED)) {
+            intent.getBooleanExtra(EXTRA_BRIDGE_ENABLED, true)
+        } else {
+            prefs.getBoolean("agentBridgeEnabled", true)
+        }
+
+        if (bridgeEnabled) {
+            agentBridge?.start()
+        } else {
+            agentBridge?.stop()
+        }
+
+        val baseText = intent?.getStringExtra(EXTRA_STATUS_TEXT)
             ?.takeIf { it.isNotBlank() }
             ?: "Hintergrundverbindung aktiv"
+        val text = if (bridgeEnabled) "$baseText · KI-Bridge :${LocalAgentBridge.PORT}" else baseText
 
         val notif = buildNotification(text)
         try {
@@ -108,6 +127,7 @@ class SurfaceBackgroundService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         running = false
+        agentBridge?.stop()
         releaseLocks()
         stopForegroundCompat()
         stopSelf()
@@ -115,6 +135,8 @@ class SurfaceBackgroundService : Service() {
 
     override fun onDestroy() {
         running = false
+        agentBridge?.stop()
+        agentBridge = null
         releaseLocks()
         super.onDestroy()
     }
