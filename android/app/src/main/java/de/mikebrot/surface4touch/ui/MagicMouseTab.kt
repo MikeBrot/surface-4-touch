@@ -88,6 +88,16 @@ fun MagicMouseTab(
     // Sub-mode: "magic" (Magic Mouse + Air-Mouse) or "nunchuk" (Wii Nunchuk Simulator)
     var subMode by remember { mutableStateOf("magic") }
 
+    // Persisted Gyro zero-bias & neutral tilt calibration
+    val prefs = remember(context) { context.getSharedPreferences("surface4touch", Context.MODE_PRIVATE) }
+    var gyroBiasX by remember { mutableFloatStateOf(prefs.getFloat("airBiasX", 0f)) }
+    var gyroBiasY by remember { mutableFloatStateOf(prefs.getFloat("airBiasY", 0f)) }
+    var gyroBiasZ by remember { mutableFloatStateOf(prefs.getFloat("airBiasZ", 0f)) }
+    var neutralTiltX by remember { mutableFloatStateOf(prefs.getFloat("neutralTiltX", 0f)) }
+    var neutralTiltZ by remember { mutableFloatStateOf(prefs.getFloat("neutralTiltZ", 0.65f)) }
+    var isCalibrating by remember { mutableStateOf(false) }
+    var calibStatus by remember { mutableStateOf("") }
+
     // Magic / Air-Mouse state
     var airToggleOn by remember { mutableStateOf(false) }
     var airHoldActive by remember { mutableStateOf(false) }
@@ -119,6 +129,12 @@ fun MagicMouseTab(
     val latestSubMode by rememberUpdatedState(subMode)
     val latestShakeEnabled by rememberUpdatedState(shakeEnabled)
     val latestTiltEnabled by rememberUpdatedState(tiltEnabled)
+    val latestBiasX by rememberUpdatedState(gyroBiasX)
+    val latestBiasY by rememberUpdatedState(gyroBiasY)
+    val latestBiasZ by rememberUpdatedState(gyroBiasZ)
+    val latestNeutralTiltX by rememberUpdatedState(neutralTiltX)
+    val latestNeutralTiltZ by rememberUpdatedState(neutralTiltZ)
+    val latestIsCalibrating by rememberUpdatedState(isCalibrating)
 
     fun syncDigitalDirections(x: Float, y: Float, mode: String) {
         val upKey = if (mode == "wasd") "w" else "up"
@@ -189,6 +205,102 @@ fun MagicMouseTab(
         }
     }
 
+    LaunchedEffect(calibStatus) {
+        if (calibStatus.isNotEmpty() && !isCalibrating) {
+            delay(2400)
+            calibStatus = ""
+        }
+    }
+
+    // Active 0.85s zero-bias Gyro + neutral-angle Gravity calibration routine
+    DisposableEffect(isCalibrating, sensorManager) {
+        if (!isCalibrating || sensorManager == null) {
+            onDispose { }
+        } else {
+            calibStatus = "Handy kurz ruhig halten..."
+            val gyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+                ?: sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)
+            val gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+            var sumWx = 0f
+            var sumWy = 0f
+            var sumWz = 0f
+            var gyroCount = 0
+            var sumNx = 0f
+            var sumNz = 0f
+            var gravCount = 0
+            val startMs = SystemClock.elapsedRealtime()
+
+            fun finishCalibration() {
+                if (gyroCount > 0) {
+                    gyroBiasX = sumWx / gyroCount
+                    gyroBiasY = sumWy / gyroCount
+                    gyroBiasZ = sumWz / gyroCount
+                }
+                if (gravCount > 0) {
+                    neutralTiltX = sumNx / gravCount
+                    neutralTiltZ = sumNz / gravCount
+                }
+                prefs.edit()
+                    .putFloat("airBiasX", gyroBiasX)
+                    .putFloat("airBiasY", gyroBiasY)
+                    .putFloat("airBiasZ", gyroBiasZ)
+                    .putFloat("neutralTiltX", neutralTiltX)
+                    .putFloat("neutralTiltZ", neutralTiltZ)
+                    .apply()
+                isCalibrating = false
+                calibStatus = "✓ Kalibriert"
+            }
+
+            val calListener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    when (event.sensor.type) {
+                        Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> {
+                            sumWx += event.values[0]
+                            sumWy += event.values[1]
+                            sumWz += event.values[2]
+                            gyroCount++
+                        }
+                        Sensor.TYPE_GRAVITY, Sensor.TYPE_ACCELEROMETER -> {
+                            val x = event.values[0]
+                            val y = event.values[1]
+                            val z = event.values[2]
+                            val len = sqrt(x * x + y * y + z * z)
+                            if (len > 1f) {
+                                sumNx += x / len
+                                sumNz += z / len
+                                gravCount++
+                            }
+                        }
+                    }
+                    val elapsed = SystemClock.elapsedRealtime() - startMs
+                    if (elapsed >= 850L && (gyroCount >= 10 || gravCount >= 10 || elapsed >= 1400L)) {
+                        finishCalibration()
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+            }
+
+            if (gyro == null && gravitySensor == null) {
+                isCalibrating = false
+                calibStatus = "Keine Sensoren"
+                onDispose { }
+            } else {
+                if (gyro != null) {
+                    sensorManager.registerListener(calListener, gyro, SensorManager.SENSOR_DELAY_GAME)
+                }
+                if (gravitySensor != null) {
+                    sensorManager.registerListener(calListener, gravitySensor, SensorManager.SENSOR_DELAY_GAME)
+                }
+                onDispose {
+                    sensorManager.unregisterListener(calListener)
+                }
+            }
+        }
+    }
+
     // Continuous cursor glide when Nunchuk output mode is "mouse"
     LaunchedEffect(padEnabled, subMode, nunchukOutMode) {
         if (padEnabled && subMode == "nunchuk" && nunchukOutMode == "mouse") {
@@ -255,9 +367,9 @@ fun MagicMouseTab(
                                 gz = gz * 0.8f + nz * 0.2f
 
                                 if (latestSubMode == "nunchuk" && latestTiltEnabled) {
-                                    // Phone roll (-nx) = horizontal tilt, pitch deviation from 45° = vertical tilt
-                                    val tx = (-nx * 1.45f).coerceIn(-1f, 1f)
-                                    val ty = ((nz - 0.65f) * 1.6f).coerceIn(-1f, 1f)
+                                    // Calibrated neutral holding angle for roll & pitch
+                                    val tx = (-(nx - latestNeutralTiltX) * 1.65f).coerceIn(-1f, 1f)
+                                    val ty = ((nz - latestNeutralTiltZ) * 1.75f).coerceIn(-1f, 1f)
                                     tiltX = tx
                                     tiltY = ty
                                     val now = SystemClock.elapsedRealtime()
@@ -310,8 +422,8 @@ fun MagicMouseTab(
                                     gy = ny
                                     gz = nz
                                     if (latestSubMode == "nunchuk" && latestTiltEnabled) {
-                                        val tx = (-nx * 1.45f).coerceIn(-1f, 1f)
-                                        val ty = ((nz - 0.65f) * 1.6f).coerceIn(-1f, 1f)
+                                        val tx = (-(nx - latestNeutralTiltX) * 1.65f).coerceIn(-1f, 1f)
+                                        val ty = ((nz - latestNeutralTiltZ) * 1.75f).coerceIn(-1f, 1f)
                                         tiltX = tx
                                         tiltY = ty
                                         val now = SystemClock.elapsedRealtime()
@@ -338,7 +450,7 @@ fun MagicMouseTab(
                         }
 
                         Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GYROSCOPE_UNCALIBRATED -> {
-                            if (!airRunning) return
+                            if (!airRunning || latestIsCalibrating) return
                             if (lastGyroTs == 0L) {
                                 lastGyroTs = event.timestamp
                                 return
@@ -346,9 +458,9 @@ fun MagicMouseTab(
                             val dt = ((event.timestamp - lastGyroTs) / 1_000_000_000f).coerceIn(0.001f, 0.08f)
                             lastGyroTs = event.timestamp
 
-                            val wx = event.values[0]
-                            val wy = event.values[1]
-                            val wz = event.values[2]
+                            val wx = event.values[0] - latestBiasX
+                            val wy = event.values[1] - latestBiasY
+                            val wz = event.values[2] - latestBiasZ
 
                             // Project angular velocity onto world-up (gravity) for drift-free horizontal yaw
                             val yaw = wx * gx + wy * gy + wz * gz
@@ -585,6 +697,8 @@ fun MagicMouseTab(
                     ) {
                         Text(
                             text = when {
+                                isCalibrating -> "KALIBRIERE SENSOREN..."
+                                calibStatus.isNotEmpty() -> calibStatus
                                 !padEnabled -> "MAGIC MOUSE AUS"
                                 airRunning -> "AIR-MAUS AKTIV"
                                 else -> "MAGIC MOUSE"
@@ -592,16 +706,18 @@ fun MagicMouseTab(
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = when {
+                                isCalibrating -> SurfaceColors.Yellow
+                                calibStatus.startsWith("✓") -> SurfaceColors.Green
                                 !padEnabled -> SurfaceColors.Red
                                 airRunning -> SurfaceColors.Green
                                 else -> SurfaceColors.Accent
                             }
                         )
                         Text(
-                            text = if (airRunning) {
-                                "Handy in der Luft bewegen wie eine Fernbedienung"
-                            } else {
-                                "1 Finger = Maus · 2 Finger = Scroll & Zurück/Vor"
+                            text = when {
+                                isCalibrating -> "Handy 1 Sekunde ruhig in Wunschposition halten"
+                                airRunning -> "Handy in der Luft bewegen wie eine Fernbedienung"
+                                else -> "1 Finger = Maus · 2 Finger = Scroll & Zurück/Vor"
                             },
                             fontSize = 12.sp,
                             color = SurfaceColors.Muted,
@@ -635,19 +751,25 @@ fun MagicMouseTab(
                 }
             }
 
-            // Air-Mouse clutch + quick scroll + double click
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Air-Mouse clutch + calibration + quick scroll + double click
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 MagicHoldBtn(
                     label = if (airHoldActive) "● AIR AKTIV" else "AIR HALTEN",
                     color = if (hasGyro) SurfaceColors.Accent else SurfaceColors.Muted,
-                    modifier = Modifier.weight(1.5f),
+                    modifier = Modifier.weight(1.3f),
                     height = 46.dp,
                     onDown = { if (padEnabled && hasGyro) airHoldActive = true },
                     onUp = { airHoldActive = false }
                 )
-                ActionBtn("2x", SurfaceColors.Accent) { if (padEnabled) onClick("double") }
-                ActionBtn("▲", SurfaceColors.Muted) { if (padEnabled) onScroll(3) }
-                ActionBtn("▼", SurfaceColors.Muted) { if (padEnabled) onScroll(-3) }
+                ActionBtn(
+                    text = if (isCalibrating) "Kalib..." else "Kalibrieren",
+                    color = if (isCalibrating) SurfaceColors.Yellow else SurfaceColors.Green,
+                    modifier = Modifier.weight(1.1f).height(46.dp),
+                    enabled = !isCalibrating && (hasGyro || hasAccel)
+                ) { isCalibrating = true }
+                ActionBtn("2x", SurfaceColors.Accent, Modifier.height(46.dp)) { if (padEnabled) onClick("double") }
+                ActionBtn("▲", SurfaceColors.Muted, Modifier.height(46.dp)) { if (padEnabled) onScroll(3) }
+                ActionBtn("▼", SurfaceColors.Muted, Modifier.height(46.dp)) { if (padEnabled) onScroll(-3) }
             }
         } else {
             // ================= WII NUNCHUK CONTROLLER SIMULATOR =================
@@ -673,16 +795,16 @@ fun MagicMouseTab(
                 }
             }
 
-            // Motion & Air-Pointer sensor toggles
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            // Motion & Air-Pointer sensor toggles + Calibration
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 ActionBtn(
-                    text = if (airToggleOn && hasGyro) "● Air-Zeiger" else "Air-Zeiger",
+                    text = if (airToggleOn && hasGyro) "● Air" else "Air",
                     color = if (airToggleOn && hasGyro) SurfaceColors.Green else SurfaceColors.Muted,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.85f),
                     onClick = { if (hasGyro) airToggleOn = !airToggleOn }
                 )
                 ActionBtn(
-                    text = if (shakeEnabled && hasAccel) "● Schütteln" else "Schütteln",
+                    text = if (shakeEnabled && hasAccel) "● Shake" else "Shake",
                     color = if (shakeEnabled && hasAccel) SurfaceColors.Yellow else SurfaceColors.Muted,
                     modifier = Modifier.weight(1f),
                     onClick = { if (hasAccel) shakeEnabled = !shakeEnabled }
@@ -704,6 +826,13 @@ fun MagicMouseTab(
                             }
                         }
                     }
+                )
+                ActionBtn(
+                    text = if (isCalibrating) "Kalib..." else "Kalib.",
+                    color = if (isCalibrating) SurfaceColors.Yellow else SurfaceColors.Green,
+                    modifier = Modifier.weight(0.95f),
+                    enabled = !isCalibrating && (hasGyro || hasAccel),
+                    onClick = { isCalibrating = true }
                 )
             }
 
@@ -783,6 +912,8 @@ fun MagicMouseTab(
                     // Header info
                     Text(
                         text = when {
+                            isCalibrating -> "KALIBRIERE — RUHIG HALTEN..."
+                            calibStatus.isNotEmpty() -> calibStatus
                             !padEnabled -> "NUNCHUK AUS"
                             shakeFlash -> "⚡ SCHÜTTELN!"
                             else -> "WII NUNCHUK · ${nunchukOutMode.uppercase()}"
@@ -790,6 +921,8 @@ fun MagicMouseTab(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
+                            isCalibrating -> SurfaceColors.Yellow
+                            calibStatus.startsWith("✓") -> SurfaceColors.Green
                             !padEnabled -> SurfaceColors.Red
                             shakeFlash -> SurfaceColors.Yellow
                             else -> SurfaceColors.Green

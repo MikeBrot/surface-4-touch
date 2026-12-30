@@ -46,23 +46,23 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.1.5.apk
+          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.1.6.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Surface4Touch-APK
-          path: Surface4Touch-v2.1.5.apk
+          path: Surface4Touch-v2.1.6.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.1.5"
+          TAG="v2.1.6"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Surface4Touch-v2.1.5.apk --clobber
+            gh release upload "$TAG" Surface4Touch-v2.1.6.apk --clobber
           else
-            gh release create "$TAG" Surface4Touch-v2.1.5.apk \
-              --title "Surface 4 Touch v2.1.5 (Android APK)" \
-              --notes "Signierte Android-APK v2.1.5: Wii-Nunchuk-Controller-Simulator im Magic-Mouse-Tab (oktogonaler 360°-Analog-Thumbstick für Analog-Gamepad/WASD/Pfeile/Maus, C- & Z-Trigger, Schüttel- & Neigungs-Sensor, kombinierbar mit Air-Maus-Zeiger) sowie virtuelles Surface Phone Nunchuk uinput-Gamepad im Desktop-Daemon."
+            gh release create "$TAG" Surface4Touch-v2.1.6.apk \
+              --title "Surface 4 Touch v2.1.6 (Android APK)" \
+              --notes "Signierte Android-APK v2.1.6: Sensor-Kalibrierungsfunktion für Air-Maus und Wii-Nunchuk (Gyroskop-Nullpunkt gegen Drift + individuelle neutrale Halteposition für Neigungssteuerung, dauerhaft gespeichert) inkl. Magic Mouse, Air-Maus und Nunchuk-Controller."
           fi
