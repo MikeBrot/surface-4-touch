@@ -718,6 +718,124 @@ for src in data["sources"]:
         return exec(cfg, "cat > ${shQuote(path)}", stdin = content, timeoutMs = 15000)
     }
 
+    suspend fun openOnSurface(cfg: ConnectionConfig, path: String): ExecResult {
+        val qPath = shQuote(path)
+        val script = """
+            $ENV_PREFIX
+            TARGET=$qPath
+            DIR=${'$'}(dirname -- "${'$'}TARGET")
+            cd "${'$'}DIR" 2>/dev/null || true
+            LOW=${'$'}(printf '%s' "${'$'}TARGET" | tr '[:upper:]' '[:lower:]')
+            case "${'$'}LOW" in
+              *.desktop)
+                if command -v gio >/dev/null 2>&1; then
+                  setsid nohup gio launch "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                elif command -v gtk-launch >/dev/null 2>&1; then
+                  setsid nohup gtk-launch "${'$'}(basename -- "${'$'}TARGET" .desktop)" >/dev/null 2>&1 </dev/null &
+                else
+                  setsid nohup xdg-open "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                fi
+                ;;
+              *.appimage)
+                chmod +x "${'$'}TARGET" 2>/dev/null || true
+                setsid nohup "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                ;;
+              *)
+                setsid nohup xdg-open "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                ;;
+            esac
+            sleep 0.15
+        """.trimIndent()
+        return exec(cfg, script, timeoutMs = 10000)
+    }
+
+    suspend fun executeOnSurface(cfg: ConnectionConfig, path: String, isDir: Boolean): ExecResult {
+        val qPath = shQuote(path)
+        val script = if (isDir) {
+            """
+                $ENV_PREFIX
+                cd $qPath 2>/dev/null || exit 1
+                if command -v xdg-terminal-exec >/dev/null 2>&1; then
+                  setsid nohup xdg-terminal-exec >/dev/null 2>&1 </dev/null &
+                elif command -v ghostty >/dev/null 2>&1; then
+                  setsid nohup ghostty >/dev/null 2>&1 </dev/null &
+                elif command -v alacritty >/dev/null 2>&1; then
+                  setsid nohup alacritty >/dev/null 2>&1 </dev/null &
+                elif command -v kitty >/dev/null 2>&1; then
+                  setsid nohup kitty >/dev/null 2>&1 </dev/null &
+                elif command -v foot >/dev/null 2>&1; then
+                  setsid nohup foot >/dev/null 2>&1 </dev/null &
+                else
+                  setsid nohup xdg-open $qPath >/dev/null 2>&1 </dev/null &
+                fi
+                sleep 0.15
+            """.trimIndent()
+        } else {
+            """
+                $ENV_PREFIX
+                TARGET=$qPath
+                DIR=${'$'}(dirname -- "${'$'}TARGET")
+                cd "${'$'}DIR" 2>/dev/null || true
+                launch_term() {
+                  if command -v xdg-terminal-exec >/dev/null 2>&1; then
+                    setsid nohup xdg-terminal-exec "${'$'}@" >/dev/null 2>&1 </dev/null &
+                  elif command -v ghostty >/dev/null 2>&1; then
+                    setsid nohup ghostty -e "${'$'}@" >/dev/null 2>&1 </dev/null &
+                  elif command -v alacritty >/dev/null 2>&1; then
+                    setsid nohup alacritty -e "${'$'}@" >/dev/null 2>&1 </dev/null &
+                  elif command -v kitty >/dev/null 2>&1; then
+                    setsid nohup kitty "${'$'}@" >/dev/null 2>&1 </dev/null &
+                  elif command -v foot >/dev/null 2>&1; then
+                    setsid nohup foot "${'$'}@" >/dev/null 2>&1 </dev/null &
+                  else
+                    setsid nohup "${'$'}@" >/dev/null 2>&1 </dev/null &
+                  fi
+                }
+                LOW=${'$'}(printf '%s' "${'$'}TARGET" | tr '[:upper:]' '[:lower:]')
+                case "${'$'}LOW" in
+                  *.appimage)
+                    chmod +x "${'$'}TARGET" 2>/dev/null || true
+                    setsid nohup "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                    ;;
+                  *.desktop)
+                    if command -v gio >/dev/null 2>&1; then
+                      setsid nohup gio launch "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                    else
+                      setsid nohup xdg-open "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                    fi
+                    ;;
+                  *.sh)
+                    launch_term bash -lc 'bash "${'$'}1"; rc=${'$'}?; echo ""; echo "--- Fertig (Exit ${'$'}rc) ---"; read -rp "Enter zum Schliessen..."' _ "${'$'}TARGET"
+                    ;;
+                  *.py)
+                    launch_term bash -lc 'python3 "${'$'}1"; rc=${'$'}?; echo ""; echo "--- Fertig (Exit ${'$'}rc) ---"; read -rp "Enter zum Schliessen..."' _ "${'$'}TARGET"
+                    ;;
+                  *.exe|*.msi)
+                    if command -v wine >/dev/null 2>&1; then
+                      setsid nohup wine "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                    else
+                      setsid nohup xdg-open "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                    fi
+                    ;;
+                  *)
+                    if [ -x "${'$'}TARGET" ]; then
+                      HEAD2=${'$'}(head -c 2 "${'$'}TARGET" 2>/dev/null || true)
+                      if [ "${'$'}HEAD2" = "#!" ]; then
+                        launch_term bash -lc '"${'$'}1"; rc=${'$'}?; echo ""; echo "--- Fertig (Exit ${'$'}rc) ---"; read -rp "Enter zum Schliessen..."' _ "${'$'}TARGET"
+                      else
+                        setsid nohup "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                      fi
+                    else
+                      setsid nohup xdg-open "${'$'}TARGET" >/dev/null 2>&1 </dev/null &
+                    fi
+                    ;;
+                esac
+                sleep 0.15
+            """.trimIndent()
+        }
+        return exec(cfg, script, timeoutMs = 10000)
+    }
+
     suspend fun downloadFile(cfg: ConnectionConfig, remotePath: String, destOut: OutputStream): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {

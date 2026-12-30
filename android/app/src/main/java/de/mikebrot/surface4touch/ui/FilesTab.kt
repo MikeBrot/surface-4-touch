@@ -69,7 +69,9 @@ fun FilesTab(
     onCreateFile: (String) -> Unit,
     onOpenTextEditor: (RemoteFileEntry) -> Unit,
     onSaveTextEditor: (RemoteFileEntry, String) -> Unit,
-    onCloseTextEditor: () -> Unit
+    onCloseTextEditor: () -> Unit,
+    onOpenOnSurface: (RemoteFileEntry) -> Unit,
+    onExecuteOnSurface: (RemoteFileEntry) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(false) }
@@ -448,19 +450,41 @@ fun FilesTab(
 
                     Spacer(Modifier.height(4.dp))
                     if (entry.isDir) {
-                        ActionBtn("Ordner öffnen", SurfaceColors.Yellow, Modifier.fillMaxWidth()) {
+                        ActionBtn("Ordner hier öffnen", SurfaceColors.Yellow, Modifier.fillMaxWidth()) {
                             actionEntry = null
                             onNavigate(entry.path)
                         }
-                    } else {
-                        ActionBtn("Auf Handy herunterladen", SurfaceColors.Accent, Modifier.fillMaxWidth()) {
-                            actionEntry = null
-                            onDownloadFile(entry)
-                        }
-                        if (entry.sizeBytes <= 131072L) {
-                            ActionBtn("Text ansehen / bearbeiten", SurfaceColors.Accent, Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ActionBtn("▶ Auf Surface", SurfaceColors.Green, Modifier.weight(1f)) {
                                 actionEntry = null
-                                onOpenTextEditor(entry)
+                                onOpenOnSurface(entry)
+                            }
+                            ActionBtn("⌘ Terminal dort", SurfaceColors.Accent, Modifier.weight(1f)) {
+                                actionEntry = null
+                                onExecuteOnSurface(entry)
+                            }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ActionBtn("▶ Auf Surface öffnen", SurfaceColors.Green, Modifier.weight(1f)) {
+                                actionEntry = null
+                                onOpenOnSurface(entry)
+                            }
+                            ActionBtn("⌘ Ausführen", SurfaceColors.Yellow, Modifier.weight(1f)) {
+                                actionEntry = null
+                                onExecuteOnSurface(entry)
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ActionBtn("Herunterladen", SurfaceColors.Accent, Modifier.weight(1f)) {
+                                actionEntry = null
+                                onDownloadFile(entry)
+                            }
+                            if (entry.sizeBytes <= 131072L) {
+                                ActionBtn("Text/Editor", SurfaceColors.Accent, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onOpenTextEditor(entry)
+                                }
                             }
                         }
                     }

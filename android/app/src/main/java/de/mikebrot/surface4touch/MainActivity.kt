@@ -1038,6 +1038,42 @@ private fun SurfaceTouchApp() {
                     },
                     onCloseTextEditor = {
                         textEditorEntry = null
+                    },
+                    onOpenOnSurface = { entry ->
+                        scope.launch {
+                            fileBusy = true
+                            fileMsg = "Öffne ${entry.name} auf dem Surface..."
+                            val res = ssh.openOnSurface(config, entry.path)
+                            fileBusy = false
+                            fileMsg = if (res.exitCode == 0) {
+                                "Auf dem Surface geöffnet: ${entry.name}"
+                            } else {
+                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                "Öffnen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
+                    },
+                    onExecuteOnSurface = { entry ->
+                        scope.launch {
+                            fileBusy = true
+                            fileMsg = if (entry.isDir) {
+                                "Öffne Terminal in ${entry.name} auf dem Surface..."
+                            } else {
+                                "Führe ${entry.name} auf dem Surface aus..."
+                            }
+                            val res = ssh.executeOnSurface(config, entry.path, entry.isDir)
+                            fileBusy = false
+                            fileMsg = if (res.exitCode == 0) {
+                                if (entry.isDir) {
+                                    "Surface-Terminal geöffnet in ${entry.name}"
+                                } else {
+                                    "Auf dem Surface gestartet: ${entry.name}"
+                                }
+                            } else {
+                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                "Ausführen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                            }
+                        }
                     }
                 )
 
