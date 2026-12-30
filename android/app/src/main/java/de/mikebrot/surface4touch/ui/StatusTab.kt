@@ -38,6 +38,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun StatusTab(
+    appVersion: String,
     config: ConnectionConfig,
     status: MonitorStatus,
     diag: DiagData,
@@ -147,12 +148,23 @@ fun StatusTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Surface Pro 4 Touch",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SurfaceColors.Foreground
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Surface Pro 4 Touch",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SurfaceColors.Foreground
+                    )
+                    Text(
+                        text = "v$appVersion",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SurfaceColors.Accent
+                    )
+                }
                 Text(
                     text = if (touchOk) "TOUCH OK" else if (online) "PRÜFEN" else "OFFLINE",
                     fontSize = 12.sp,

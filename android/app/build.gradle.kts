@@ -12,8 +12,8 @@ android {
         applicationId = "de.mikebrot.surface4touch"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.8.0"
+        versionCode = 6
+        versionName = "1.8.1"
     }
 
     signingConfigs {

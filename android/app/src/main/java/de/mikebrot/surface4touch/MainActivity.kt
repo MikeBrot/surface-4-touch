@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,9 +38,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
 import de.mikebrot.surface4touch.model.ConnectionConfig
 import de.mikebrot.surface4touch.model.DiagData
@@ -103,6 +107,13 @@ private fun SurfaceTouchApp() {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("surface4touch", Context.MODE_PRIVATE) }
     val ssh = remember { SshManager() }
+    val appVersion = remember {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+        } catch (_: Throwable) {
+            "?"
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose { ssh.disconnect() }
@@ -343,8 +354,25 @@ private fun SurfaceTouchApp() {
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Top 6-Tab Switcher (2 crisp rows of 3)
+        // Top bar with live version badge + 6-Tab Switcher (2 crisp rows of 3)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Surface 4 Touch · v$appVersion",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SurfaceColors.Accent
+                )
+                Text(
+                    text = if (status.online) "${config.connMode} · ${config.host}" else "OFFLINE",
+                    fontSize = 11.sp,
+                    color = if (status.online) SurfaceColors.Green else SurfaceColors.Muted
+                )
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ActionBtn("Status", if (activeTab == "status") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
                     activeTab = "status"
@@ -380,6 +408,7 @@ private fun SurfaceTouchApp() {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (activeTab) {
                 "status" -> StatusTab(
+                    appVersion = appVersion,
                     config = config,
                     status = status,
                     diag = diag,
