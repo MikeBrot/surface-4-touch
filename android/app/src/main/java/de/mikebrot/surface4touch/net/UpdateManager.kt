@@ -1,23 +1,13 @@
 package de.mikebrot.surface4touch.net
 
-import android.app.Activity
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.PackageInstaller
 import android.net.Uri
-import android.os.Build
-import android.os.Process
-import android.provider.Settings
+import android.os.Environment
 import androidx.core.content.FileProvider
 import de.mikebrot.surface4touch.model.AppUpdateInfo
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -87,30 +77,44 @@ object UpdateManager {
         }
     }
 
-    suspend fun downloadAndInstallApk(
-        context: Context,
-        activity: Activity?,
-        apkUrl: String,
-        version: String,
-        onBeforeExit: () -> Unit = {}
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-                val permIntent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                withContext(Dispatchers.Main) {
-                    context.startActivity(permIntent)
+    /**
+     * Resolves the persistent update directory: prefers Download/Surface4Touch
+     * (visible in Android file managers & Files tab) and falls back to internal app filesDir/updates.
+     */
+    private fun resolveUpdateDir(context: Context): File {
+        try {
+            val publicDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "Surface4Touch"
+            )
+            if (publicDir.exists() || publicDir.mkdirs()) {
+                val probe = File(publicDir, ".write_test")
+                try {
+                    probe.writeText("ok")
+                    probe.delete()
+                    return publicDir
+                } catch (_: Throwable) {
                 }
-                error("Bitte zuerst 'Unbekannte Apps installieren' erlauben und erneut tippen")
             }
+        } catch (_: Throwable) {
+        }
+        return File(context.filesDir, "updates").apply { mkdirs() }
+    }
 
-            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            dir.listFiles()?.forEach { old ->
-                if (old.name.endsWith(".apk")) old.delete()
-            }
-            val outFile = File(dir, "Surface4Touch-v${version.ifBlank { "latest" }}.apk")
+    /**
+     * Downloads the release APK into persistent local storage without deleting it
+     * and without forcing installation, so the user can launch it with any installer.
+     */
+    suspend fun downloadApkLocally(
+        context: Context,
+        apkUrl: String,
+        version: String
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = resolveUpdateDir(context)
+            val safeVer = version.ifBlank { "latest" }
+            val outFile = File(dir, "Surface4Touch-v$safeVer.apk")
+            val tmpFile = File(dir, "Surface4Touch-v$safeVer.apk.tmp")
 
             var currentUrl = apkUrl
             var redirects = 0
@@ -138,148 +142,44 @@ object UpdateManager {
                 error("Download fehlgeschlagen (HTTP $c)")
             }
             conn.inputStream.use { ins ->
-                FileOutputStream(outFile).use { outs ->
+                FileOutputStream(tmpFile).use { outs ->
                     ins.copyTo(outs)
                 }
             }
             conn.disconnect()
 
-            // Stage APK into Android's PackageInstaller session so our app can cleanly exit memory
-            val stagedOk = installViaPackageInstallerSession(context, outFile)
-            if (stagedOk) {
-                try {
-                    outFile.delete()
-                } catch (_: Throwable) {
-                }
-                withContext(Dispatchers.Main) {
-                    onBeforeExit()
-                    delay(350)
-                    activity?.finishAndRemoveTask()
-                    delay(250)
-                    Process.killProcess(Process.myPid())
-                }
-            } else {
-                // Fallback: FileProvider ACTION_VIEW (finish task but keep FileProvider alive until OS reads APK)
-                val uri: Uri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    outFile
-                )
-                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                withContext(Dispatchers.Main) {
-                    onBeforeExit()
-                    context.startActivity(installIntent)
-                    delay(350)
-                    activity?.finishAndRemoveTask()
-                }
+            if (outFile.exists()) outFile.delete()
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
             }
-            Unit
+            outFile
         }
     }
 
-    private suspend fun installViaPackageInstallerSession(context: Context, apkFile: File): Boolean {
-        val pi = context.packageManager.packageInstaller
-        var sessionId = -1
-        var receiverRegistered = false
-        val action = "${context.packageName}.INSTALL_SESSION_${System.currentTimeMillis()}"
-        val launched = CompletableDeferred<Boolean>()
-
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                val status = intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-                    ?: PackageInstaller.STATUS_FAILURE
-                when (status) {
-                    PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                        val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            intent?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                        } else {
-                            @Suppress("DEPRECATION")
-                            intent?.getParcelableExtra(Intent.EXTRA_INTENT)
-                        }
-                        if (confirmIntent != null) {
-                            confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            try {
-                                context.startActivity(confirmIntent)
-                                launched.complete(true)
-                            } catch (_: Throwable) {
-                                launched.complete(false)
-                            }
-                        } else {
-                            launched.complete(false)
-                        }
-                    }
-                    PackageInstaller.STATUS_SUCCESS -> launched.complete(true)
-                    else -> launched.complete(false)
-                }
-            }
+    /**
+     * Opens the locally saved APK using Android's chooser sheet so the user
+     * can pick any installed APK installer app freely.
+     */
+    fun openApkWithChooser(context: Context, apkFile: File): Result<Unit> = runCatching {
+        if (!apkFile.exists()) {
+            error("Gespeicherte APK nicht gefunden: ${apkFile.name}")
         }
-
-        return try {
-            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-                setAppPackageName(context.packageName)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-                }
-            }
-            sessionId = pi.createSession(params)
-            val session = pi.openSession(sessionId)
-            try {
-                apkFile.inputStream().use { ins ->
-                    session.openWrite("base.apk", 0, apkFile.length()).use { outs ->
-                        ins.copyTo(outs)
-                        session.fsync(outs)
-                    }
-                }
-                val filter = IntentFilter(action)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.registerReceiver(receiver, filter)
-                }
-                receiverRegistered = true
-
-                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-                val pendingIntent = PendingIntent.getBroadcast(
-                    context,
-                    sessionId,
-                    Intent(action).setPackage(context.packageName),
-                    flags
-                )
-                session.commit(pendingIntent.intentSender)
-            } finally {
-                session.close()
-            }
-
-            val ok = withTimeoutOrNull(8000L) { launched.await() } == true
-            if (!ok && sessionId >= 0) {
-                try {
-                    pi.abandonSession(sessionId)
-                } catch (_: Throwable) {
-                }
-            }
-            ok
-        } catch (_: Throwable) {
-            if (sessionId >= 0) {
-                try {
-                    pi.abandonSession(sessionId)
-                } catch (_: Throwable) {
-                }
-            }
-            false
-        } finally {
-            if (receiverRegistered) {
-                try {
-                    context.unregisterReceiver(receiver)
-                } catch (_: Throwable) {
-                }
-            }
+        val uri: Uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            apkFile
+        )
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        val chooser = Intent.createChooser(viewIntent, "Installer für ${apkFile.name} wählen").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(chooser)
     }
 
     fun isNewerVersion(latest: String, current: String): Boolean {

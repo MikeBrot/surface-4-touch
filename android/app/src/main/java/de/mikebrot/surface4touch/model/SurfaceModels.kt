@@ -143,6 +143,7 @@ data class AppUpdateInfo(
     val apkUrl: String = "",
     val releaseUrl: String = "",
     val hasUpdate: Boolean = false,
+    val localApkPath: String = "",
     val message: String = ""
 )
 

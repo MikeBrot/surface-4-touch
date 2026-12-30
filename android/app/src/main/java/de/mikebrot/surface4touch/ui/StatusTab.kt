@@ -314,13 +314,14 @@ fun StatusTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val updLabel = when {
-                    updateInfo.downloading -> "Lade APK..."
+                    updateInfo.downloading -> "Lade APK lokal..."
                     updateInfo.checking -> "Prüfe GitHub..."
-                    updateInfo.hasUpdate -> "Update v${updateInfo.latestVersion} installieren"
+                    updateInfo.localApkPath.isNotBlank() -> "v${updateInfo.latestVersion} öffnen (Installer wählen)"
+                    updateInfo.hasUpdate -> "Update v${updateInfo.latestVersion} laden"
                     else -> "Update prüfen"
                 }
                 val updColor = when {
-                    updateInfo.hasUpdate -> SurfaceColors.Green
+                    updateInfo.localApkPath.isNotBlank() || updateInfo.hasUpdate -> SurfaceColors.Green
                     updateInfo.checking || updateInfo.downloading -> SurfaceColors.Yellow
                     else -> SurfaceColors.Accent
                 }

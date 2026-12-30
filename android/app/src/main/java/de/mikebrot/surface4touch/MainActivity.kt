@@ -983,40 +983,69 @@ private fun SurfaceTouchApp() {
                     },
                     onUpdateClick = {
                         scope.launch {
+                            val savedFile = updateInfo.localApkPath.takeIf { it.isNotBlank() }?.let { File(it) }
+                            if (savedFile != null && savedFile.exists()) {
+                                val opened = UpdateManager.openApkWithChooser(context, savedFile)
+                                if (opened.isFailure) {
+                                    updateInfo = updateInfo.copy(
+                                        message = "Installer konnte nicht geöffnet werden: ${opened.exceptionOrNull()?.message ?: "Fehler"}"
+                                    )
+                                }
+                                return@launch
+                            }
                             if (updateInfo.hasUpdate && updateInfo.apkUrl.isNotBlank()) {
-                                updateInfo = updateInfo.copy(downloading = true, message = "Lade v${updateInfo.latestVersion} herunter...")
-                                val res = UpdateManager.downloadAndInstallApk(
-                                    context = context,
-                                    activity = activity,
-                                    apkUrl = updateInfo.apkUrl,
-                                    version = updateInfo.latestVersion,
-                                    onBeforeExit = {
-                                        audioStream.stop()
-                                        SurfaceBackgroundService.stop(context)
-                                        audioMsg = ""
-                                        authPrompt = null
-                                        liveFrameBytes = null
-                                        ssh.disconnect()
-                                    }
+                                updateInfo = updateInfo.copy(
+                                    downloading = true,
+                                    message = "Lade v${updateInfo.latestVersion} lokal herunter..."
                                 )
-                                updateInfo = if (res.isSuccess) {
-                                    updateInfo.copy(downloading = false, message = "App wird für Update v${updateInfo.latestVersion} beendet...")
+                                val dl = UpdateManager.downloadApkLocally(
+                                    context = context,
+                                    apkUrl = updateInfo.apkUrl,
+                                    version = updateInfo.latestVersion
+                                )
+                                updateInfo = if (dl.isSuccess) {
+                                    val file = dl.getOrThrow()
+                                    updateInfo.copy(
+                                        downloading = false,
+                                        localApkPath = file.absolutePath,
+                                        message = "Gespeichert: ${file.name} (${file.parentFile?.name ?: "Lokal"}) — tippe für Installer-Auswahl"
+                                    )
                                 } else {
-                                    val err = res.exceptionOrNull()?.message.orEmpty()
-                                    if (err.contains("Unbekannte Apps", ignoreCase = true)) {
-                                        updateInfo.copy(downloading = false, message = err)
-                                    } else {
-                                        try {
-                                            val web = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.releaseUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            context.startActivity(web)
-                                        } catch (_: Throwable) {
-                                        }
-                                        updateInfo.copy(downloading = false, message = "Direkt-Install fehlgeschlagen — GitHub Release geöffnet")
-                                    }
+                                    updateInfo.copy(
+                                        downloading = false,
+                                        message = "Download fehlgeschlagen: ${dl.exceptionOrNull()?.message ?: "Fehler"}"
+                                    )
+                                }
+                                return@launch
+                            }
+
+                            updateInfo = updateInfo.copy(checking = true, localApkPath = "", message = "Prüfe GitHub Releases...")
+                            val checked = UpdateManager.checkLatestRelease(appVersion)
+                            if (checked.hasUpdate && checked.apkUrl.isNotBlank()) {
+                                updateInfo = checked.copy(
+                                    downloading = true,
+                                    message = "v${checked.latestVersion} gefunden — speichere APK lokal..."
+                                )
+                                val dl = UpdateManager.downloadApkLocally(
+                                    context = context,
+                                    apkUrl = checked.apkUrl,
+                                    version = checked.latestVersion
+                                )
+                                updateInfo = if (dl.isSuccess) {
+                                    val file = dl.getOrThrow()
+                                    checked.copy(
+                                        downloading = false,
+                                        localApkPath = file.absolutePath,
+                                        message = "Gespeichert: ${file.absolutePath}"
+                                    )
+                                } else {
+                                    checked.copy(
+                                        downloading = false,
+                                        message = "v${checked.latestVersion} gefunden, Download fehlgeschlagen: ${dl.exceptionOrNull()?.message ?: "Fehler"}"
+                                    )
                                 }
                             } else {
-                                updateInfo = updateInfo.copy(checking = true, message = "Prüfe GitHub Releases...")
-                                updateInfo = UpdateManager.checkLatestRelease(appVersion)
+                                updateInfo = checked
                             }
                         }
                     },
