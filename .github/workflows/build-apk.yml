@@ -46,23 +46,23 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.1.2.apk
+          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.1.3.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Surface4Touch-APK
-          path: Surface4Touch-v2.1.2.apk
+          path: Surface4Touch-v2.1.3.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.1.2"
+          TAG="v2.1.3"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Surface4Touch-v2.1.2.apk --clobber
+            gh release upload "$TAG" Surface4Touch-v2.1.3.apk --clobber
           else
-            gh release create "$TAG" Surface4Touch-v2.1.2.apk \
-              --title "Surface 4 Touch v2.1.2 (Android APK)" \
-              --notes "Signierte Android-APK v2.1.2: Sleep-Touch-Fix (verhindert Aufhängen des ipts-Moduls beim Aufwachen aus dem Standby durch verzögerten Resume-Check statt sofortigem Neustart), reparierter iptsd-Neustart-Button (--plain + ipts-Modul-Reload), Fix für den Performance-Governor-EPP-Fehler (Device or resource busy) sowie behobener Systemd-Zyklus bei surface-auto-cool."
+            gh release create "$TAG" Surface4Touch-v2.1.3.apk \
+              --title "Surface 4 Touch v2.1.3 (Android APK)" \
+              --notes "Signierte Android-APK v2.1.3: Automatischer Berechtigungs-Assistent beim ersten Start für alle wichtigen App-Rechte (Benachrichtigungen, Akku-Freigabe für Hintergrundbetrieb, Dateizugriff auf alle Dateien und App-Updates installieren) inklusive Sleep-Touch-Fix, repariertem iptsd-Neustart und Performance-Governor-Fix."
           fi

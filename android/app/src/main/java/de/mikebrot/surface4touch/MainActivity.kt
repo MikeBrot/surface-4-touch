@@ -1,5 +1,6 @@
 package de.mikebrot.surface4touch
 
+import android.Manifest
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -31,7 +33,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,8 +49,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -191,6 +199,9 @@ private fun SurfaceTouchApp() {
                 ?.isIgnoringBatteryOptimizations(context.packageName) == true
         )
     }
+    var hasNotifPerm by remember { mutableStateOf(hasNotificationPerm(context)) }
+    var hasInstallPerm by remember { mutableStateOf(hasInstallPackagesPerm(context)) }
+    var permSetupDismissed by remember { mutableStateOf(prefs.getBoolean("permSetupDismissed", false)) }
     var touch by remember { mutableStateOf(loadTouch(prefs)) }
     var activeTab by remember { mutableStateOf("status") }
 
@@ -567,6 +578,8 @@ private fun SurfaceTouchApp() {
                     localVolumes = volsNow
                     batteryUnrestricted = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
                         ?.isIgnoringBatteryOptimizations(context.packageName) == true
+                    hasNotifPerm = hasNotificationPerm(context)
+                    hasInstallPerm = hasInstallPackagesPerm(context)
                     if (activeTab == "files" && !activeVolume.isRemote) {
                         refreshFiles(currentFileDir, activeVolume)
                     }
@@ -2431,6 +2444,150 @@ private fun SurfaceTouchApp() {
             }
         }
     }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPerm = granted || hasNotificationPerm(context)
+    }
+    val legacyStoragePermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        hasLocalStoragePerm = LocalFileManager.hasAllFilesPermission(context)
+        localVolumes = LocalFileManager.listLocalVolumes(context)
+    }
+
+    fun requestNotifPerm() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun requestBatteryPerm() {
+        try {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:${context.packageName}")
+                )
+            )
+        } catch (_: Throwable) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun requestStoragePerm() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            LocalFileManager.openAllFilesPermissionSettings(context)
+        } else {
+            legacyStoragePermLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
+        }
+    }
+
+    fun requestInstallPerm() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    val allImportantPermsGranted = hasNotifPerm && batteryUnrestricted && hasLocalStoragePerm && hasInstallPerm
+    if (!permSetupDismissed && !allImportantPermsGranted) {
+        AlertDialog(
+            onDismissRequest = {
+                permSetupDismissed = true
+                prefs.edit().putBoolean("permSetupDismissed", true).apply()
+            },
+            containerColor = SurfaceColors.Card,
+            titleContentColor = SurfaceColors.Foreground,
+            textContentColor = SurfaceColors.Muted,
+            title = {
+                Text(
+                    text = "Wichtige Berechtigungen",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SurfaceColors.Foreground
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Für Hintergrundbetrieb, Dateimanager, Hinweise und direkte App-Updates benötigt Surface 4 Touch diese Rechte:",
+                        fontSize = 13.sp,
+                        color = SurfaceColors.Muted
+                    )
+                    ActionBtn(
+                        text = if (hasNotifPerm) "✓ Benachrichtigungen" else "○ Benachrichtigungen erlauben",
+                        color = if (hasNotifPerm) SurfaceColors.Green else SurfaceColors.Yellow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { if (!hasNotifPerm) requestNotifPerm() }
+                    ActionBtn(
+                        text = if (batteryUnrestricted) "✓ Akku-Freigabe (Hintergrund)" else "○ Akku-Freigabe erlauben",
+                        color = if (batteryUnrestricted) SurfaceColors.Green else SurfaceColors.Yellow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { if (!batteryUnrestricted) requestBatteryPerm() }
+                    ActionBtn(
+                        text = if (hasLocalStoragePerm) "✓ Dateizugriff (Alle Dateien)" else "○ Dateizugriff erlauben",
+                        color = if (hasLocalStoragePerm) SurfaceColors.Green else SurfaceColors.Yellow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { if (!hasLocalStoragePerm) requestStoragePerm() }
+                    ActionBtn(
+                        text = if (hasInstallPerm) "✓ App-Updates installieren" else "○ App-Updates erlauben",
+                        color = if (hasInstallPerm) SurfaceColors.Green else SurfaceColors.Yellow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { if (!hasInstallPerm) requestInstallPerm() }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        when {
+                            !hasNotifPerm -> requestNotifPerm()
+                            !batteryUnrestricted -> requestBatteryPerm()
+                            !hasLocalStoragePerm -> requestStoragePerm()
+                            !hasInstallPerm -> requestInstallPerm()
+                        }
+                    }
+                ) {
+                    Text("Nächste anfragen", color = SurfaceColors.Accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        permSetupDismissed = true
+                        prefs.edit().putBoolean("permSetupDismissed", true).apply()
+                    }
+                ) {
+                    Text("Später", color = SurfaceColors.Muted)
+                }
+            }
+        )
+    }
+}
+
+private fun hasNotificationPerm(context: Context): Boolean {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+}
+
+private fun hasInstallPackagesPerm(context: Context): Boolean {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
 }
 
 private suspend fun saveRemoteFileToDownloads(
