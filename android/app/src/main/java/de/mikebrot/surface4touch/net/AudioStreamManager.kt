@@ -13,6 +13,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.Properties
+import java.util.concurrent.Executors
 
 /**
  * Streams live desktop audio from Omarchy Linux (PipeWire / pipewire-pulse)
@@ -20,6 +21,12 @@ import java.util.Properties
  */
 class AudioStreamManager {
 
+    private val cleanupExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "audio-stop").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var stopRequested: Boolean = false
     @Volatile
     private var activeSession: Session? = null
     @Volatile
@@ -28,24 +35,32 @@ class AudioStreamManager {
     private var activeTrack: AudioTrack? = null
 
     fun stop() {
-        try {
-            activeChannel?.disconnect()
-        } catch (_: Throwable) {
-        }
-        try {
-            activeSession?.disconnect()
-        } catch (_: Throwable) {
-        }
-        try {
-            activeTrack?.pause()
-            activeTrack?.flush()
-            activeTrack?.stop()
-            activeTrack?.release()
-        } catch (_: Throwable) {
-        }
+        stopRequested = true
+        val ch = activeChannel
+        val sess = activeSession
+        val trk = activeTrack
         activeChannel = null
         activeSession = null
         activeTrack = null
+        // Pause/stop unblocks any pending write() safely; native release() happens ONLY in streamLoop's finally block.
+        try {
+            trk?.pause()
+            trk?.flush()
+            trk?.stop()
+        } catch (_: Throwable) {
+        }
+        if (ch != null || sess != null) {
+            cleanupExecutor.execute {
+                try {
+                    ch?.disconnect()
+                } catch (_: Throwable) {
+                }
+                try {
+                    sess?.disconnect()
+                } catch (_: Throwable) {
+                }
+            }
+        }
     }
 
     suspend fun streamLoop(
@@ -54,6 +69,7 @@ class AudioStreamManager {
         audioBuffer: String,
         onStatus: (String) -> Unit
     ) = withContext(Dispatchers.IO) {
+        stopRequested = false
         val sampleRate = when (audioQuality) {
             "eco" -> 22050
             "hd" -> 48000
@@ -75,8 +91,16 @@ class AudioStreamManager {
         var channel: ChannelExec? = null
         var track: AudioTrack? = null
 
+        suspend fun emitStatus(msg: String) {
+            if (!stopRequested && currentCoroutineContext().isActive) {
+                withContext(Dispatchers.Main.immediate) {
+                    onStatus(msg)
+                }
+            }
+        }
+
         try {
-            onStatus("Verbinde Linux-Audio...")
+            emitStatus("Verbinde Linux-Audio...")
             val jsch = JSch()
             if (cfg.useKeyAuth && cfg.privateKeyPem.isNotBlank()) {
                 val keyBytes = cfg.privateKeyPem.trim().toByteArray(Charsets.UTF_8)
@@ -97,6 +121,7 @@ class AudioStreamManager {
             session.setConfig(props)
             session.serverAliveInterval = 15000
             session.connect(6000)
+            if (stopRequested || !currentCoroutineContext().isActive) return@withContext
             activeSession = session
 
             val remoteCmd = buildString {
@@ -116,6 +141,7 @@ class AudioStreamManager {
             channel.setCommand(remoteCmd)
             val input = channel.inputStream
             channel.connect(5000)
+            if (stopRequested || !currentCoroutineContext().isActive) return@withContext
             activeChannel = channel
 
             track = AudioTrack.Builder()
@@ -135,6 +161,7 @@ class AudioStreamManager {
                 .setBufferSizeInBytes(trackBufBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+            if (stopRequested || !currentCoroutineContext().isActive) return@withContext
             track.play()
             activeTrack = track
 
@@ -143,24 +170,37 @@ class AudioStreamManager {
                 "hd" -> "48 kHz Stereo"
                 else -> "44 kHz Stereo"
             }
-            onStatus("🔊 Linux-Audio aktiv ($qLabel)")
+            emitStatus("🔊 Linux-Audio aktiv ($qLabel)")
 
             val buf = ByteArray(readChunkSize)
-            while (currentCoroutineContext().isActive && !channel.isClosed) {
+            while (!stopRequested && currentCoroutineContext().isActive && !channel.isClosed) {
                 val n = input.read(buf)
-                if (n < 0) break
+                if (n < 0 || stopRequested) break
                 if (n > 0) {
-                    track.write(buf, 0, n)
+                    val written = track.write(buf, 0, n)
+                    if (written < 0) break
                 }
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (e: Exception) {
-            onStatus("Audio-Fehler: ${e.message ?: "Stream beendet"}")
+        } catch (e: Throwable) {
+            if (!stopRequested) {
+                try {
+                    emitStatus("Audio-Fehler: ${e.message ?: "Stream beendet"}")
+                } catch (_: Throwable) {
+                }
+            }
         } finally {
-            stop()
+            if (activeChannel === channel) activeChannel = null
+            if (activeSession === session) activeSession = null
+            if (activeTrack === track) activeTrack = null
             try { channel?.disconnect() } catch (_: Throwable) {}
             try { session?.disconnect() } catch (_: Throwable) {}
+            try {
+                track?.pause()
+                track?.flush()
+                track?.stop()
+            } catch (_: Throwable) {}
             try { track?.release() } catch (_: Throwable) {}
         }
     }

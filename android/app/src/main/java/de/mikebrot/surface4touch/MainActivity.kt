@@ -79,18 +79,30 @@ import de.mikebrot.surface4touch.ui.StatusTab
 import de.mikebrot.surface4touch.ui.SurfaceColors
 import de.mikebrot.surface4touch.ui.SurfaceTouchTheme
 import de.mikebrot.surface4touch.ui.TermTab
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        @Volatile
+        private var crashHandlerInstalled = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLogger()
         createNotificationChannel()
         setContent {
             SurfaceTouchTheme {
@@ -101,6 +113,42 @@ class MainActivity : ComponentActivity() {
                     SurfaceTouchApp()
                 }
             }
+        }
+    }
+
+    private fun installCrashLogger() {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val appCtx = applicationContext
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val ver = try {
+                    appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "?"
+                } catch (_: Throwable) {
+                    "?"
+                }
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val report = "[$ts] Surface4Touch v$ver · Thread: ${thread.name}\n$sw\n"
+                try {
+                    File(appCtx.filesDir, "last-crash.txt").writeText(report)
+                } catch (_: Throwable) {
+                }
+                try {
+                    val dlDir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "Surface4Touch"
+                    )
+                    if (dlDir.exists() || dlDir.mkdirs()) {
+                        File(dlDir, "last-crash.txt").writeText(report)
+                    }
+                } catch (_: Throwable) {
+                }
+            } catch (_: Throwable) {
+            }
+            prevHandler?.uncaughtException(thread, throwable)
         }
     }
 
@@ -235,8 +283,50 @@ private fun SurfaceTouchApp() {
     var terminalOutput by remember { mutableStateOf("") }
     var termRunning by remember { mutableStateOf(false) }
 
+    var wifiFallbackBusy by remember { mutableStateOf(false) }
+
     fun hasCredentials(c: ConnectionConfig): Boolean =
         (c.useKeyAuth && c.privateKeyPem.isNotBlank()) || (!c.useKeyAuth && c.password.isNotBlank())
+
+    fun savedWifiHost(c: ConnectionConfig): String =
+        c.wifiHost.takeIf { it.isNotBlank() && it != "127.0.0.1" } ?: "192.168.178.99"
+
+    fun switchBackToWifi(reason: String) {
+        if (!connectionEnabled || wifiFallbackBusy) return
+        wifiFallbackBusy = true
+        scope.launch {
+            try {
+                val baseWifi = savedWifiHost(config)
+                val directCfg = config.copy(host = baseWifi, wifiHost = baseWifi, sshPort = 22, connMode = "WLAN")
+                val directSt = ssh.fetchMonitorStatus(directCfg)
+                if (!connectionEnabled) return@launch
+                val targetIp = if (directSt.online) {
+                    baseWifi
+                } else {
+                    ssh.findWifiSurfaceHost(baseWifi, config.monitorPort) ?: baseWifi
+                }
+                if (!connectionEnabled) return@launch
+                val updated = config.copy(host = targetIp, wifiHost = targetIp, sshPort = 22, connMode = "WLAN")
+                config = updated
+                saveConfig(prefs, updated)
+                ssh.disconnect()
+                val finalSt = if (targetIp == baseWifi && directSt.online) directSt else ssh.fetchMonitorStatus(updated)
+                if (!connectionEnabled) return@launch
+                status = finalSt
+                statusMsg = if (finalSt.online) {
+                    "$reason — automatisch auf WLAN verbunden ($targetIp)"
+                } else {
+                    "$reason — zurück auf WLAN ($targetIp)"
+                }
+                if (hasCredentials(updated) && finalSt.online) {
+                    val dg = ssh.fetchDiag(updated)
+                    if (connectionEnabled) diag = dg
+                }
+            } finally {
+                wifiFallbackBusy = false
+            }
+        }
+    }
 
     fun refreshAll() {
         if (!connectionEnabled) {
@@ -244,11 +334,32 @@ private fun SurfaceTouchApp() {
             return
         }
         scope.launch {
-            val st = ssh.fetchMonitorStatus(config)
+            var activeCfg = config
+            var st = ssh.fetchMonitorStatus(activeCfg)
             if (!connectionEnabled) return@launch
+
+            // Automatic fallback from ADB/USB back to WLAN when cable is unplugged or tunnel drops
+            if (!st.online && activeCfg.autoCableConnect && (activeCfg.connMode == "ADB" || activeCfg.connMode == "USB")) {
+                val baseWifi = savedWifiHost(activeCfg)
+                val wifiCfg = activeCfg.copy(host = baseWifi, wifiHost = baseWifi, sshPort = 22, connMode = "WLAN")
+                val wifiSt = ssh.fetchMonitorStatus(wifiCfg)
+                if (!connectionEnabled) return@launch
+                if (wifiSt.online) {
+                    activeCfg = wifiCfg
+                    config = wifiCfg
+                    saveConfig(prefs, wifiCfg)
+                    ssh.disconnect()
+                    st = wifiSt
+                    statusMsg = "Kabel getrennt — automatisch auf WLAN verbunden ($baseWifi)"
+                } else if (!wifiFallbackBusy) {
+                    switchBackToWifi("Kabel getrennt")
+                    return@launch
+                }
+            }
+
             status = st
-            if (hasCredentials(config)) {
-                val dg = ssh.fetchDiag(config)
+            if (hasCredentials(activeCfg)) {
+                val dg = ssh.fetchDiag(activeCfg)
                 if (!connectionEnabled) return@launch
                 diag = dg
                 if (dg.ok && chargeAlertOn && dg.acOnline && dg.batPct >= chargeLimit && !alertedLimit) {
@@ -375,7 +486,7 @@ private fun SurfaceTouchApp() {
         }
     }
 
-    // Auto-detect USB cable / ADB / USB-Tethering when plugged in
+    // Auto-detect USB cable connect (ADB / USB-Tethering) and disconnect (fallback back to WLAN)
     DisposableEffect(config.autoCableConnect, connectionEnabled) {
         if (!config.autoCableConnect || !connectionEnabled) {
             onDispose { }
@@ -385,13 +496,20 @@ private fun SurfaceTouchApp() {
                     val act = intent?.action ?: return
                     val connected = when (act) {
                         Intent.ACTION_POWER_CONNECTED -> true
+                        Intent.ACTION_POWER_DISCONNECTED -> false
                         "android.hardware.usb.action.USB_STATE" -> intent.getBooleanExtra("connected", false)
-                        else -> false
+                        else -> return
                     }
-                    if (!connected) return
+                    if (!connected) {
+                        if (config.connMode == "ADB" || config.connMode == "USB") {
+                            switchBackToWifi("USB-Kabel getrennt")
+                        }
+                        return
+                    }
                     scope.launch {
                         statusMsg = "USB-Kabel erkannt — prüfe ADB-Tunnel & USB-Tethering..."
                         delay(2000)
+                        if (!connectionEnabled) return@launch
                         if (ssh.probeAdbTunnel(config.monitorPort)) {
                             val updated = config.copy(host = "127.0.0.1", sshPort = 2222, connMode = "ADB")
                             config = updated
@@ -417,6 +535,7 @@ private fun SurfaceTouchApp() {
             }
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
                 addAction("android.hardware.usb.action.USB_STATE")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -539,7 +658,12 @@ private fun SurfaceTouchApp() {
                 audioStream.stop()
                 audioMsg = ""
                 if (connectionEnabled && liveSettings.muteSurfaceOnAudio) {
-                    ssh.setSurfaceAudioMuted(config, false)
+                    withContext(NonCancellable) {
+                        try {
+                            ssh.setSurfaceAudioMuted(config, false)
+                        } catch (_: Throwable) {
+                        }
+                    }
                 }
             }
         } else {

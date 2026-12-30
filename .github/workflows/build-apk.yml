@@ -46,23 +46,23 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.0.4.apk
+          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.0.5.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Surface4Touch-APK
-          path: Surface4Touch-v2.0.4.apk
+          path: Surface4Touch-v2.0.5.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.0.4"
+          TAG="v2.0.5"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Surface4Touch-v2.0.4.apk --clobber
+            gh release upload "$TAG" Surface4Touch-v2.0.5.apk --clobber
           else
-            gh release create "$TAG" Surface4Touch-v2.0.4.apk \
-              --title "Surface 4 Touch v2.0.4 (Android APK)" \
-              --notes "Signierte Android-APK v2.0.4: Multi-Laufwerk Dateimanager im Files-Tab (Surface, interner Handyspeicher, SD-Karte & USB-Laufwerke mit Speicherplatz-Anzeige, Fortschrittsbalken, Schnellaktionen und laufwerksübergreifendem Kopieren/Verschieben für Dateien & ganze Ordner), Live CPU-Auslastung (%) & verfügbarer RAM im Status-Header und Prozessor-Bereich, Direkt-Touch Fix für Hyprland in Remote Live sowie automatischer Neustart/Hinweis direkt nach App-Updates."
+            gh release create "$TAG" Surface4Touch-v2.0.5.apk \
+              --title "Surface 4 Touch v2.0.5 (Android APK)" \
+              --notes "Signierte Android-APK v2.0.5: Automatischer Rückwechsel von ADB/USB-Kabel zurück ins WLAN beim Abziehen oder Verbindungsabbruch, Absturz-Fixes für Linux-Audio (AudioTrack-Synchronisation) und non-blocking SSH-Disconnect sowie lokales Absturz-Log unter Download/Surface4Touch/last-crash.txt."
           fi

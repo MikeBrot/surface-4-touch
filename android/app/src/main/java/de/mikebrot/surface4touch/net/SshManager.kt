@@ -33,6 +33,7 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -48,6 +49,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.Properties
 import java.util.Vector
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 data class ExecResult(
     val exitCode: Int,
@@ -77,17 +80,27 @@ class SshManager {
     }
 
     private val lock = Any()
+    private val sessionGen = AtomicLong(0)
+    private val disconnectExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ssh-disconnect").apply { isDaemon = true }
+    }
+    @Volatile
     private var session: Session? = null
+    @Volatile
     private var activeKey: String = ""
 
     fun disconnect() {
-        synchronized(lock) {
-            try {
-                session?.disconnect()
-            } catch (_: Throwable) {
+        sessionGen.incrementAndGet()
+        val old = session
+        session = null
+        activeKey = ""
+        if (old != null) {
+            disconnectExecutor.execute {
+                try {
+                    old.disconnect()
+                } catch (_: Throwable) {
+                }
             }
-            session = null
-            activeKey = ""
         }
     }
 
@@ -98,6 +111,7 @@ class SshManager {
     @Throws(Exception::class)
     private fun ensureSession(cfg: ConnectionConfig, timeoutMs: Int = 5000): Session {
         synchronized(lock) {
+            val gen = sessionGen.get()
             val fp = configFingerprint(cfg)
             val existing = session
             if (existing != null && existing.isConnected && activeKey == fp) {
@@ -135,6 +149,14 @@ class SshManager {
             newSession.serverAliveInterval = 15000
             newSession.serverAliveCountMax = 3
             newSession.connect(timeoutMs)
+
+            if (sessionGen.get() != gen) {
+                try {
+                    newSession.disconnect()
+                } catch (_: Throwable) {
+                }
+                throw IOException("Verbindung wurde getrennt")
+            }
 
             session = newSession
             activeKey = fp
@@ -598,11 +620,13 @@ while True:
                 if (len <= 0 || len > 12 * 1024 * 1024) break
                 val bytes = ByteArray(len)
                 din.readFully(bytes)
-                onFrame(bytes)
+                withContext(Dispatchers.Main.immediate) {
+                    onFrame(bytes)
+                }
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         } finally {
             try {
                 ch?.disconnect()
