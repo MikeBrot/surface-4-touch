@@ -134,6 +134,7 @@ private fun SurfaceTouchApp() {
     }
 
     var config by remember { mutableStateOf(loadConfig(prefs)) }
+    var connectionEnabled by remember { mutableStateOf(prefs.getBoolean("connectionEnabled", true)) }
     var touch by remember { mutableStateOf(loadTouch(prefs)) }
     var activeTab by remember { mutableStateOf("status") }
 
@@ -210,11 +211,17 @@ private fun SurfaceTouchApp() {
         (c.useKeyAuth && c.privateKeyPem.isNotBlank()) || (!c.useKeyAuth && c.password.isNotBlank())
 
     fun refreshAll() {
+        if (!connectionEnabled) {
+            statusMsg = "Verbindung & Streaming ausgeschaltet"
+            return
+        }
         scope.launch {
             val st = ssh.fetchMonitorStatus(config)
+            if (!connectionEnabled) return@launch
             status = st
             if (hasCredentials(config)) {
                 val dg = ssh.fetchDiag(config)
+                if (!connectionEnabled) return@launch
                 diag = dg
                 if (dg.ok && chargeAlertOn && dg.acOnline && dg.batPct >= chargeLimit && !alertedLimit) {
                     alertedLimit = true
@@ -226,8 +233,45 @@ private fun SurfaceTouchApp() {
         }
     }
 
+    fun setConnectionEnabled(enabled: Boolean) {
+        if (enabled == connectionEnabled) return
+        if (!enabled) {
+            val needsUnmute = activeTab == "live" && liveSettings.audioEnabled && liveSettings.muteSurfaceOnAudio
+            connectionEnabled = false
+            prefs.edit().putBoolean("connectionEnabled", false).apply()
+            audioStream.stop()
+            audioMsg = ""
+            authPrompt = null
+            liveFrameBytes = null
+            liveMsg = "Verbindung & Streaming ausgeschaltet"
+            statusMsg = "Verbindung & Streaming ausgeschaltet"
+            if (needsUnmute) {
+                scope.launch {
+                    try {
+                        ssh.setSurfaceAudioMuted(config, false)
+                    } catch (_: Throwable) {
+                    } finally {
+                        ssh.disconnect()
+                    }
+                }
+            } else {
+                ssh.disconnect()
+            }
+        } else {
+            connectionEnabled = true
+            prefs.edit().putBoolean("connectionEnabled", true).apply()
+            statusMsg = "Verbindung & Streaming eingeschaltet — verbinde..."
+            liveMsg = "Verbinde Live-Stream..."
+            refreshAll()
+        }
+    }
+
     fun refreshMenu(parent: String = menuParent, query: String = menuQuery) {
         scope.launch {
+            if (!connectionEnabled) {
+                menuMsg = "Verbindung & Streaming sind ausgeschaltet"
+                return@launch
+            }
             if (!hasCredentials(config)) {
                 menuMsg = "Bitte zuerst unter Status den SSH-Login speichern"
                 return@launch
@@ -238,6 +282,10 @@ private fun SurfaceTouchApp() {
 
     fun refreshFiles(dir: String = remoteDir) {
         scope.launch {
+            if (!connectionEnabled) {
+                fileMsg = "Verbindung & Streaming sind ausgeschaltet"
+                return@launch
+            }
             if (!hasCredentials(config)) {
                 fileMsg = "Bitte zuerst unter Status den SSH-Login speichern"
                 return@launch
@@ -250,7 +298,7 @@ private fun SurfaceTouchApp() {
     }
 
     fun pumpPadMoves() {
-        if (!padEnabled || padSending) return
+        if (!connectionEnabled || !padEnabled || padSending) return
         if (abs(padAccX) < 3f && abs(padAccY) < 3f) return
         val mx = padAccX.roundToInt()
         val my = padAccY.roundToInt()
@@ -260,15 +308,15 @@ private fun SurfaceTouchApp() {
         scope.launch {
             ssh.sendInput(config, "/move", JSONObject().put("dx", mx).put("dy", my))
             padSending = false
-            if (padEnabled && (activeTab == "pad" || activeTab == "live") && (abs(padAccX) >= 2f || abs(padAccY) >= 2f)) {
+            if (connectionEnabled && padEnabled && (activeTab == "pad" || activeTab == "live") && (abs(padAccX) >= 2f || abs(padAccY) >= 2f)) {
                 pumpPadMoves()
             }
         }
     }
 
     // Auto-detect USB cable / ADB / USB-Tethering when plugged in
-    DisposableEffect(config.autoCableConnect) {
-        if (!config.autoCableConnect) {
+    DisposableEffect(config.autoCableConnect, connectionEnabled) {
+        if (!config.autoCableConnect || !connectionEnabled) {
             onDispose { }
         } else {
             val receiver = object : BroadcastReceiver() {
@@ -326,8 +374,9 @@ private fun SurfaceTouchApp() {
     }
 
     // Periodic refresh while active
-    LaunchedEffect(config) {
-        while (true) {
+    LaunchedEffect(config, connectionEnabled) {
+        if (!connectionEnabled) return@LaunchedEffect
+        while (connectionEnabled) {
             refreshAll()
             delay(6000)
         }
@@ -367,7 +416,14 @@ private fun SurfaceTouchApp() {
     }
 
     // Remote Live high-speed persistent stream (or single still frame)
-    LaunchedEffect(activeTab, liveSettings.mode, liveSettings.speed, liveSettings.quality, config) {
+    LaunchedEffect(activeTab, connectionEnabled, liveSettings.mode, liveSettings.speed, liveSettings.quality, config) {
+        if (!connectionEnabled) {
+            liveFrameBytes = null
+            if (activeTab == "live") {
+                liveMsg = "Verbindung & Streaming ausgeschaltet"
+            }
+            return@LaunchedEffect
+        }
         if (activeTab == "live" && hasCredentials(config)) {
             screenDims = ssh.fetchScreenDimensions(config)
             val (scale, qual) = liveQualityParams(liveSettings.quality)
@@ -375,26 +431,28 @@ private fun SurfaceTouchApp() {
                 if (liveFrameBytes == null) {
                     liveMsg = "Lade Standbild..."
                     val f = ssh.captureLiveFrame(config, scale, qual)
-                    if (f != null) {
+                    if (f != null && connectionEnabled) {
                         liveFrameBytes = f
                         liveMsg = "Standbild (${screenDims.width}x${screenDims.height})"
-                    } else {
+                    } else if (connectionEnabled) {
                         liveMsg = "Kein Bild empfangen — SSH/grim prüfen"
                     }
                 }
             } else {
                 val minIntervalMs = liveSpeedIntervalMs(liveSettings.speed)
                 liveMsg = "Verbinde schnellen Live-Stream..."
-                while (activeTab == "live" && liveSettings.mode == "live") {
+                while (activeTab == "live" && connectionEnabled && liveSettings.mode == "live") {
                     var frames = 0
                     ssh.streamLiveFrames(config, scale, qual, minIntervalMs) { bytes ->
-                        liveFrameBytes = bytes
-                        frames++
-                        if (frames == 1 || frames % 12 == 0) {
-                            liveMsg = "Live (${screenDims.width}x${screenDims.height} · ${liveSettings.speed}/${liveSettings.quality})"
+                        if (connectionEnabled) {
+                            liveFrameBytes = bytes
+                            frames++
+                            if (frames == 1 || frames % 12 == 0) {
+                                liveMsg = "Live (${screenDims.width}x${screenDims.height} · ${liveSettings.speed}/${liveSettings.quality})"
+                            }
                         }
                     }
-                    if (activeTab == "live" && liveSettings.mode == "live") {
+                    if (activeTab == "live" && connectionEnabled && liveSettings.mode == "live") {
                         liveMsg = "Stream neu verbinden..."
                         delay(800)
                     }
@@ -404,8 +462,8 @@ private fun SurfaceTouchApp() {
     }
 
     // Live Linux Audio Streaming (PipeWire -> Android AudioTrack)
-    LaunchedEffect(activeTab, liveSettings.audioEnabled, liveSettings.audioQuality, liveSettings.audioBuffer, liveSettings.muteSurfaceOnAudio, config) {
-        if (activeTab == "live" && liveSettings.audioEnabled && hasCredentials(config)) {
+    LaunchedEffect(activeTab, connectionEnabled, liveSettings.audioEnabled, liveSettings.audioQuality, liveSettings.audioBuffer, liveSettings.muteSurfaceOnAudio, config) {
+        if (connectionEnabled && activeTab == "live" && liveSettings.audioEnabled && hasCredentials(config)) {
             if (liveSettings.muteSurfaceOnAudio) {
                 ssh.setSurfaceAudioMuted(config, true)
             }
@@ -419,7 +477,7 @@ private fun SurfaceTouchApp() {
             } finally {
                 audioStream.stop()
                 audioMsg = ""
-                if (liveSettings.muteSurfaceOnAudio) {
+                if (connectionEnabled && liveSettings.muteSurfaceOnAudio) {
                     ssh.setSurfaceAudioMuted(config, false)
                 }
             }
@@ -430,9 +488,9 @@ private fun SurfaceTouchApp() {
     }
 
     // Automatic Linux Admin / Polkit Password Prompt Watcher while in Remote Live
-    LaunchedEffect(activeTab, config) {
-        if (activeTab == "live" && hasCredentials(config)) {
-            while (activeTab == "live") {
+    LaunchedEffect(activeTab, connectionEnabled, config) {
+        if (connectionEnabled && activeTab == "live" && hasCredentials(config)) {
+            while (connectionEnabled && activeTab == "live") {
                 val detected = ssh.detectAuthPrompt(config)
                 if (detected != null) {
                     if (detected.address != dismissedAuthAddr && authPrompt == null) {
@@ -498,6 +556,10 @@ private fun SurfaceTouchApp() {
 
     fun runAdminAction(label: String, script: String, useSudo: Boolean = true) {
         scope.launch {
+            if (!connectionEnabled) {
+                statusMsg = "Verbindung & Streaming sind ausgeschaltet"
+                return@launch
+            }
             if (!hasCredentials(config)) {
                 statusMsg = "Bitte zuerst SSH-Login unter Verbindung speichern"
                 return@launch
@@ -539,10 +601,14 @@ private fun SurfaceTouchApp() {
                     ActionBtn("Supermenü", if (activeTab == "menu") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
                         liveFullscreen = false
                         activeTab = "menu"
-                        menuMsg = "Supermenü auf dem Surface geöffnet"
-                        scope.launch {
-                            ssh.runOmarchyAction(config, "summon", menuParent)
-                            refreshMenu(menuParent, menuQuery)
+                        if (!connectionEnabled) {
+                            menuMsg = "Verbindung & Streaming sind ausgeschaltet"
+                        } else {
+                            menuMsg = "Supermenü auf dem Surface geöffnet"
+                            scope.launch {
+                                ssh.runOmarchyAction(config, "summon", menuParent)
+                                refreshMenu(menuParent, menuQuery)
+                            }
                         }
                     }
                     ActionBtn("Pad", if (activeTab == "pad") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
@@ -572,6 +638,7 @@ private fun SurfaceTouchApp() {
             when (activeTab) {
                 "status" -> StatusTab(
                     appVersion = appVersion,
+                    connectionEnabled = connectionEnabled,
                     updateInfo = updateInfo,
                     collapsedSections = collapsedSections,
                     config = config,
@@ -594,6 +661,9 @@ private fun SurfaceTouchApp() {
                         }
                         collapsedSections = next
                         prefs.edit().putStringSet("collapsedSections", next).apply()
+                    },
+                    onToggleConnection = {
+                        setConnectionEnabled(!connectionEnabled)
                     },
                     onUpdateClick = {
                         scope.launch {
@@ -1079,6 +1149,7 @@ private fun SurfaceTouchApp() {
                 )
 
                 "live" -> RemoteLiveTab(
+                    connectionEnabled = connectionEnabled,
                     settings = liveSettings,
                     isFullscreen = liveFullscreen,
                     topMinimized = liveTopMin,
@@ -1093,6 +1164,7 @@ private fun SurfaceTouchApp() {
                     vibeLastOutput = liveVibeOutput,
                     authPrompt = authPrompt,
                     hasSavedSudoPassword = config.effectiveSudoPassword.isNotEmpty(),
+                    onEnableConnection = { setConnectionEnabled(true) },
                     onSettingsChange = { updated ->
                         liveSettings = updated
                         saveLiveSettings(prefs, updated)
@@ -1109,50 +1181,68 @@ private fun SurfaceTouchApp() {
                         prefs.edit().putBoolean("liveBottomMin", liveBottomMin).apply()
                     },
                     onRefreshOnce = {
-                        scope.launch {
-                            liveMsg = "Lade Standbild..."
-                            screenDims = ssh.fetchScreenDimensions(config)
-                            val (scale, qual) = liveQualityParams(liveSettings.quality)
-                            val f = ssh.captureLiveFrame(config, scale, qual)
-                            if (f != null) {
-                                liveFrameBytes = f
-                                liveMsg = "Standbild aktualisiert (${screenDims.width}x${screenDims.height})"
-                            } else {
-                                liveMsg = "Bild konnte nicht geladen werden"
+                        if (!connectionEnabled) {
+                            liveMsg = "Verbindung & Streaming sind ausgeschaltet"
+                        } else {
+                            scope.launch {
+                                liveMsg = "Lade Standbild..."
+                                screenDims = ssh.fetchScreenDimensions(config)
+                                val (scale, qual) = liveQualityParams(liveSettings.quality)
+                                val f = ssh.captureLiveFrame(config, scale, qual)
+                                if (f != null && connectionEnabled) {
+                                    liveFrameBytes = f
+                                    liveMsg = "Standbild aktualisiert (${screenDims.width}x${screenDims.height})"
+                                } else if (connectionEnabled) {
+                                    liveMsg = "Bild konnte nicht geladen werden"
+                                }
                             }
                         }
                     },
                     onMoveMouseDelta = { dx, dy ->
-                        padAccX += dx
-                        padAccY += dy
-                        pumpPadMoves()
+                        if (connectionEnabled) {
+                            padAccX += dx
+                            padAccY += dy
+                            pumpPadMoves()
+                        }
                     },
                     onClickAtCursor = { button ->
-                        scope.launch {
-                            ssh.sendInput(config, "/click", JSONObject().put("button", button))
-                            liveMsg = "Maus-Klick ($button)"
-                            if (liveSettings.mode == "still") {
-                                delay(220)
-                                val (scale, qual) = liveQualityParams(liveSettings.quality)
-                                ssh.captureLiveFrame(config, scale, qual)?.let { liveFrameBytes = it }
+                        if (!connectionEnabled) {
+                            liveMsg = "Verbindung & Streaming sind ausgeschaltet"
+                        } else {
+                            scope.launch {
+                                ssh.sendInput(config, "/click", JSONObject().put("button", button))
+                                liveMsg = "Maus-Klick ($button)"
+                                if (liveSettings.mode == "still" && connectionEnabled) {
+                                    delay(220)
+                                    val (scale, qual) = liveQualityParams(liveSettings.quality)
+                                    ssh.captureLiveFrame(config, scale, qual)?.let { if (connectionEnabled) liveFrameBytes = it }
+                                }
                             }
                         }
                     },
                     onTapScreen = { x, y, button ->
-                        scope.launch {
-                            liveMsg = "Touch ($button) bei $x, $y"
-                            ssh.tapAtScreenPoint(config, x, y, button)
-                            if (liveSettings.mode == "still") {
-                                delay(220)
-                                val (scale, qual) = liveQualityParams(liveSettings.quality)
-                                ssh.captureLiveFrame(config, scale, qual)?.let { liveFrameBytes = it }
+                        if (!connectionEnabled) {
+                            liveMsg = "Verbindung & Streaming sind ausgeschaltet"
+                        } else {
+                            scope.launch {
+                                liveMsg = "Touch ($button) bei $x, $y"
+                                ssh.tapAtScreenPoint(config, x, y, button)
+                                if (liveSettings.mode == "still" && connectionEnabled) {
+                                    delay(220)
+                                    val (scale, qual) = liveQualityParams(liveSettings.quality)
+                                    ssh.captureLiveFrame(config, scale, qual)?.let { if (connectionEnabled) liveFrameBytes = it }
+                                }
                             }
                         }
                     },
                     onQuickAction = { act ->
-                        scope.launch {
-                            val ok = ssh.runQuickDesktopAction(config, act)
-                            liveMsg = if (ok) "Aktion ausgeführt: $act" else "Aktion fehlgeschlagen: $act"
+                        if (!connectionEnabled) {
+                            liveMsg = "Verbindung & Streaming sind ausgeschaltet"
+                        } else {
+                            scope.launch {
+                                val ok = ssh.runQuickDesktopAction(config, act)
+                                liveMsg = if (ok) "Aktion ausgeführt: $act" else "Aktion fehlgeschlagen: $act"
+                            }
                         }
                     },
                     onVibeDraftChange = { liveVibeDraft = it },

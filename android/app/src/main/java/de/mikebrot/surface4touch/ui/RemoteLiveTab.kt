@@ -65,6 +65,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun RemoteLiveTab(
+    connectionEnabled: Boolean,
     settings: LiveStreamSettings,
     isFullscreen: Boolean,
     topMinimized: Boolean,
@@ -79,6 +80,7 @@ fun RemoteLiveTab(
     vibeLastOutput: String,
     authPrompt: AuthPromptInfo?,
     hasSavedSudoPassword: Boolean,
+    onEnableConnection: () -> Unit,
     onSettingsChange: (LiveStreamSettings) -> Unit,
     onToggleFullscreen: () -> Unit,
     onToggleTopMinimized: () -> Unit,
@@ -310,20 +312,31 @@ fun RemoteLiveTab(
                 } else {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(16.dp)
                     ) {
                         Text(
-                            text = "REMOTE LIVE BEREIT",
+                            text = if (connectionEnabled) "REMOTE LIVE BEREIT" else "VERBINDUNG & STREAMING AUS",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
-                            color = SurfaceColors.Accent
+                            color = if (connectionEnabled) SurfaceColors.Accent else SurfaceColors.Red
                         )
                         Text(
-                            text = "Wischen = Maus · 1x Tippen = Klick · 2x = Doppelklick · Halten = Rechts · 2 Finger = Zoom",
+                            text = if (connectionEnabled) {
+                                "Wischen = Maus · 1x Tippen = Klick · 2x = Doppelklick · Halten = Rechts · 2 Finger = Zoom"
+                            } else {
+                                "Die Verbindung und das Streaming sind ausgeschaltet."
+                            },
                             fontSize = 12.sp,
                             color = SurfaceColors.Muted
                         )
+                        if (!connectionEnabled) {
+                            ActionBtn(
+                                text = "Verbindung & Streaming einschalten",
+                                color = SurfaceColors.Green,
+                                onClick = onEnableConnection
+                            )
+                        }
                     }
                 }
             }
@@ -518,7 +531,13 @@ fun RemoteLiveTab(
         // PORTRAIT MODE WITH MINIMIZABLE TOP & BOTTOM PANELS
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Minimizable Top Control Card
-            SurfaceCard(borderColor = if (settings.mode == "live") SurfaceColors.Green else SurfaceColors.Accent) {
+            SurfaceCard(
+                borderColor = when {
+                    !connectionEnabled -> SurfaceColors.Red
+                    settings.mode == "live" -> SurfaceColors.Green
+                    else -> SurfaceColors.Accent
+                }
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -531,18 +550,30 @@ fun RemoteLiveTab(
                         text = (if (topMinimized) "▸ " else "▾ ") + "REMOTE LIVE · SURFACE PRO 4",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (settings.mode == "live") SurfaceColors.Green else SurfaceColors.Accent,
+                        color = when {
+                            !connectionEnabled -> SurfaceColors.Red
+                            settings.mode == "live" -> SurfaceColors.Green
+                            else -> SurfaceColors.Accent
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = (if (settings.mode == "live") "● LIVE" else "⏸ STAND") +
-                            (if (settings.audioEnabled) " · 🔊" else "") +
-                            (if (zoom > 1.01f) " · ${String.format("%.1f", zoom)}x" else ""),
+                        text = if (!connectionEnabled) {
+                            "○ AUS"
+                        } else {
+                            (if (settings.mode == "live") "● LIVE" else "⏸ STAND") +
+                                (if (settings.audioEnabled) " · 🔊" else "") +
+                                (if (zoom > 1.01f) " · ${String.format("%.1f", zoom)}x" else "")
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (settings.mode == "live") SurfaceColors.Green else SurfaceColors.Yellow
+                        color = when {
+                            !connectionEnabled -> SurfaceColors.Red
+                            settings.mode == "live" -> SurfaceColors.Green
+                            else -> SurfaceColors.Yellow
+                        }
                     )
                 }
 

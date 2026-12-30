@@ -1,5 +1,6 @@
 package de.mikebrot.surface4touch.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,12 +11,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,7 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,6 +52,7 @@ import kotlin.math.roundToInt
 @Composable
 fun StatusTab(
     appVersion: String,
+    connectionEnabled: Boolean,
     updateInfo: AppUpdateInfo,
     collapsedSections: Set<String>,
     config: ConnectionConfig,
@@ -57,6 +68,7 @@ fun StatusTab(
     autoCoolOn: Boolean,
     autoGovOn: Boolean,
     onToggleSection: (String) -> Unit,
+    onToggleConnection: () -> Unit,
     onUpdateClick: () -> Unit,
     onTouchChange: (TouchSettings) -> Unit,
     onChargeLimitChange: (Int) -> Unit,
@@ -153,9 +165,10 @@ fun StatusTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Live Header with App Version + GitHub Update Button
+        // Live Header with App Version + Connection/Streaming Toggle + GitHub Update Button
         SurfaceCard(
             borderColor = when {
+                !connectionEnabled -> SurfaceColors.Muted
                 touchOk -> SurfaceColors.Green
                 online -> SurfaceColors.Yellow
                 else -> SurfaceColors.Red
@@ -168,42 +181,96 @@ fun StatusTab(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = "Surface Pro 4 Touch",
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = SurfaceColors.Foreground,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Text(
                         text = "v$appVersion",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = SurfaceColors.Accent
+                        color = SurfaceColors.Accent,
+                        maxLines = 1,
+                        softWrap = false
                     )
+                    val powerColor = if (connectionEnabled) SurfaceColors.Green else SurfaceColors.Red
+                    val powerShape = RoundedCornerShape(999.dp)
+                    Surface(
+                        shape = powerShape,
+                        color = powerColor.copy(alpha = 0.20f),
+                        border = BorderStroke(1.dp, powerColor.copy(alpha = 0.70f)),
+                        modifier = Modifier
+                            .clip(powerShape)
+                            .clickable(onClick = onToggleConnection)
+                            .semantics {
+                                contentDescription = if (connectionEnabled) {
+                                    "Verbindung und Streaming ausschalten"
+                                } else {
+                                    "Verbindung und Streaming einschalten"
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PowerSettingsNew,
+                                contentDescription = null,
+                                tint = powerColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (connectionEnabled) "AN" else "AUS",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = powerColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
                 Text(
-                    text = if (touchOk) "TOUCH OK" else if (online) "PRÜFEN" else "OFFLINE",
+                    text = when {
+                        !connectionEnabled -> "PAUSIERT"
+                        touchOk -> "TOUCH OK"
+                        online -> "PRÜFEN"
+                        else -> "OFFLINE"
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (touchOk) SurfaceColors.Green else if (online) SurfaceColors.Yellow else SurfaceColors.Red
+                    color = when {
+                        !connectionEnabled -> SurfaceColors.Muted
+                        touchOk -> SurfaceColors.Green
+                        online -> SurfaceColors.Yellow
+                        else -> SurfaceColors.Red
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 6.dp)
                 )
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (online) {
-                    "Verbunden mit ${status.hostname.ifBlank { config.host }} (${config.user}@${config.host})"
-                } else {
-                    "Keine Antwort von ${config.host}:${config.monitorPort}"
+                text = when {
+                    !connectionEnabled -> "Verbindung & Streaming ausgeschaltet (${config.user}@${config.host})"
+                    online -> "Verbunden mit ${status.hostname.ifBlank { config.host }} (${config.user}@${config.host})"
+                    else -> "Keine Antwort von ${config.host}:${config.monitorPort}"
                 },
                 fontSize = 12.sp,
                 color = SurfaceColors.Muted
             )
-            if (diagOk) {
+            if (connectionEnabled && diagOk) {
                 Text(
                     text = "CPU ${diag.tempC} °C · Akku ${diag.batPct}% · ${diag.profile.ifBlank { "—" }}",
                     fontSize = 12.sp,
@@ -250,17 +317,39 @@ fun StatusTab(
 
         // Erkannte Probleme
         SurfaceCard(
-            borderColor = if (issues.isNotEmpty()) SurfaceColors.Yellow else SurfaceColors.Green,
-            backgroundColor = if (issues.isNotEmpty()) SurfaceColors.Red.copy(alpha = 0.08f) else SurfaceColors.Green.copy(alpha = 0.08f)
+            borderColor = when {
+                !connectionEnabled -> SurfaceColors.Muted
+                issues.isNotEmpty() -> SurfaceColors.Yellow
+                else -> SurfaceColors.Green
+            },
+            backgroundColor = when {
+                !connectionEnabled -> SurfaceColors.CardSoft
+                issues.isNotEmpty() -> SurfaceColors.Red.copy(alpha = 0.08f)
+                else -> SurfaceColors.Green.copy(alpha = 0.08f)
+            }
         ) {
             Text(
-                text = if (issues.isNotEmpty()) "ERKANNTE PROBLEME (${issues.size})" else "STATUS: ALLES OK",
+                text = when {
+                    !connectionEnabled -> "VERBINDUNG & STREAMING AUS"
+                    issues.isNotEmpty() -> "ERKANNTE PROBLEME (${issues.size})"
+                    else -> "STATUS: ALLES OK"
+                },
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (issues.isNotEmpty()) SurfaceColors.Yellow else SurfaceColors.Green
+                color = when {
+                    !connectionEnabled -> SurfaceColors.Muted
+                    issues.isNotEmpty() -> SurfaceColors.Yellow
+                    else -> SurfaceColors.Green
+                }
             )
             Spacer(Modifier.height(6.dp))
-            if (issues.isEmpty()) {
+            if (!connectionEnabled) {
+                Text(
+                    text = "• Verbindung und Streaming sind pausiert — oben hinter der Version wieder einschalten",
+                    fontSize = 12.sp,
+                    color = SurfaceColors.Muted
+                )
+            } else if (issues.isEmpty()) {
                 Text(
                     text = if (diagOk) {
                         "• Keine offenen Probleme — CPU ${diag.tempC} °C (${diag.profile}), Touch, WLAN & BT bereit"
