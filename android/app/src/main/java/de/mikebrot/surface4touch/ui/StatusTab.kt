@@ -271,10 +271,20 @@ fun StatusTab(
                 color = SurfaceColors.Muted
             )
             if (connectionEnabled && diagOk) {
+                val ramTxt = if (diag.ramTotalGb > 0.0) {
+                    String.format(Locale.US, "%.1f/%.1f GB frei", diag.ramAvailGb, diag.ramTotalGb)
+                } else {
+                    "—"
+                }
                 Text(
-                    text = "CPU ${diag.tempC} °C · Akku ${diag.batPct}% · ${diag.profile.ifBlank { "—" }}",
+                    text = "CPU ${diag.tempC} °C (${diag.cpuPct}%) · RAM $ramTxt",
                     fontSize = 12.sp,
                     color = SurfaceColors.Foreground
+                )
+                Text(
+                    text = "Akku ${diag.batPct}% · ${diag.profile.ifBlank { "—" }}",
+                    fontSize = 12.sp,
+                    color = SurfaceColors.Muted
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -481,11 +491,21 @@ fun StatusTab(
         // Prozessor & Ueberhitzungsschutz (minimierbar per Tipp auf obere Leiste)
         CollapsibleCard(
             title = "PROZESSOR & ÜBERHITZUNGSSCHUTZ",
-            summary = if (diagOk) "${diag.tempC} °C · ${diag.profile.ifBlank { "—" }}" else "—",
+            summary = if (diagOk) "${diag.tempC} °C · ${diag.cpuPct}% · ${diag.profile.ifBlank { "—" }}" else "—",
             summaryColor = if (tempHigh) SurfaceColors.Yellow else SurfaceColors.Green,
             expanded = "cpu" !in collapsedSections,
             onToggle = { onToggleSection("cpu") }
         ) {
+            InfoRow("CPU-Auslastung / Temp", if (diagOk) "${diag.cpuPct}% · ${diag.tempC} °C" else "—")
+            InfoRow(
+                "Verfügbarer RAM",
+                if (diagOk && diag.ramTotalGb > 0.0) {
+                    String.format(Locale.US, "%.1f GB frei von %.1f GB", diag.ramAvailGb, diag.ramTotalGb)
+                } else {
+                    "—"
+                }
+            )
+            Spacer(Modifier.height(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val coolActive = diag.profile == "power-saver" && !diag.turboOn
                 ActionBtn(if (coolActive) "✓ Kühl (Turbo aus)" else "Kühl (Turbo aus)", if (coolActive) SurfaceColors.Green else SurfaceColors.Muted, Modifier.weight(1f)) {

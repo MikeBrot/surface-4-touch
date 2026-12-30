@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -47,23 +49,32 @@ import de.mikebrot.surface4touch.model.FileClipboardMode
 import de.mikebrot.surface4touch.model.FileSortMode
 import de.mikebrot.surface4touch.model.RemoteFileEntry
 import de.mikebrot.surface4touch.model.RemoteFilesResult
+import de.mikebrot.surface4touch.model.StorageVolumeInfo
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilesTab(
+    volumes: List<StorageVolumeInfo>,
+    activeVolume: StorageVolumeInfo,
+    hasLocalStoragePerm: Boolean,
     filesResult: RemoteFilesResult,
-    remoteDir: String,
+    currentDir: String,
     fileMsg: String,
     sshUser: String,
     clipboard: FileClipboard?,
     isBusy: Boolean,
+    transferProgress: Float?,
+    transferLabel: String,
     textEditorEntry: RemoteFileEntry?,
     textEditorContent: String,
     imagePreviewEntry: RemoteFileEntry?,
     imagePreviewBytes: ByteArray?,
+    onSelectVolume: (StorageVolumeInfo) -> Unit,
+    onRequestStoragePermission: () -> Unit,
     onNavigate: (String) -> Unit,
     onRefresh: () -> Unit,
     onUploadClick: () -> Unit,
+    onQuickTransferToOther: (List<RemoteFileEntry>) -> Unit,
     onDownloadFile: (RemoteFileEntry) -> Unit,
     onCopyItems: (List<RemoteFileEntry>) -> Unit,
     onMoveItems: (List<RemoteFileEntry>) -> Unit,
@@ -81,14 +92,16 @@ fun FilesTab(
     onExtractArchive: (RemoteFileEntry) -> Unit,
     onCompressItems: (List<RemoteFileEntry>, String) -> Unit,
     onOpenOnSurface: (RemoteFileEntry) -> Unit,
-    onExecuteOnSurface: (RemoteFileEntry) -> Unit
+    onExecuteOnSurface: (RemoteFileEntry) -> Unit,
+    onOpenLocally: (RemoteFileEntry) -> Unit
 ) {
+    val isRemote = activeVolume.isRemote
     var searchQuery by remember { mutableStateOf("") }
     var showHidden by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(FileSortMode.NAME) }
 
     var selectMode by remember { mutableStateOf(false) }
-    var selectedPaths by remember(remoteDir) { mutableStateOf(setOf<String>()) }
+    var selectedPaths by remember(currentDir, activeVolume.id) { mutableStateOf(setOf<String>()) }
 
     var actionEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
     var renameEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
@@ -98,7 +111,7 @@ fun FilesTab(
     var createIsDir by remember { mutableStateOf(true) }
     var createName by remember { mutableStateOf("") }
     var showPathDialog by remember { mutableStateOf(false) }
-    var pathInput by remember { mutableStateOf(remoteDir) }
+    var pathInput by remember { mutableStateOf(currentDir) }
 
     val visibleItems = remember(filesResult.items, searchQuery, showHidden, sortMode) {
         val q = searchQuery.trim().lowercase()
@@ -127,35 +140,87 @@ fun FilesTab(
         visibleItems.filter { it.path in selectedPaths }
     }
 
+    val accentColor = if (isRemote) SurfaceColors.Yellow else SurfaceColors.Green
+
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Header & Navigation Card
-        SurfaceCard(borderColor = SurfaceColors.Yellow) {
+        // Header & Multi-Drive Switcher Card
+        SurfaceCard(borderColor = accentColor) {
+            // Drive Switcher (Surface + Handy + SD-Karte / USB)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                volumes.forEach { vol ->
+                    val active = vol.id == activeVolume.id
+                    val col = when {
+                        active && vol.isRemote -> SurfaceColors.Yellow
+                        active && !vol.isRemote -> SurfaceColors.Green
+                        else -> SurfaceColors.Muted
+                    }
+                    ActionBtn(
+                        text = if (active) "● ${vol.label}" else vol.label,
+                        color = col,
+                        enabled = !isBusy,
+                        onClick = { onSelectVolume(vol) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("SURFACE DATEIMANAGER", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SurfaceColors.Yellow)
-                if (filesResult.diskTotalGb > 0) {
+                Text(
+                    text = if (isRemote) "SURFACE DATEIMANAGER" else "SPEICHER: ${activeVolume.label.uppercase()}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                val spaceSummary = buildString {
+                    if (filesResult.diskFreeText.isNotBlank()) append(filesResult.diskFreeText)
+                    if (filesResult.diskTotalGb > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append("${filesResult.diskUsedGb}/${filesResult.diskTotalGb} GB")
+                    }
+                }
+                if (spaceSummary.isNotBlank()) {
                     Text(
-                        text = "${filesResult.diskUsedGb}/${filesResult.diskTotalGb} GB (${filesResult.diskPct}%)",
-                        fontSize = 12.sp,
+                        text = spaceSummary,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (filesResult.diskPct >= 85) SurfaceColors.Red else SurfaceColors.Foreground
+                        color = if (filesResult.diskPct >= 85) SurfaceColors.Red else SurfaceColors.Foreground,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
             if (filesResult.diskTotalGb > 0) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(5.dp))
                 LinearProgressIndicator(
                     progress = { filesResult.diskPct.coerceIn(0, 100) / 100f },
                     modifier = Modifier.fillMaxWidth().height(6.dp),
                     color = when {
                         filesResult.diskPct >= 85 -> SurfaceColors.Red
                         filesResult.diskPct >= 70 -> SurfaceColors.Yellow
-                        else -> SurfaceColors.Accent
+                        else -> accentColor
                     },
                     trackColor = SurfaceColors.CardSoft
+                )
+            }
+            if (!isRemote && !hasLocalStoragePerm) {
+                Spacer(Modifier.height(6.dp))
+                ActionBtn(
+                    text = "Dateizugriff für Handy & SD-Karte erlauben",
+                    color = SurfaceColors.Yellow,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onRequestStoragePermission
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -171,12 +236,12 @@ fun FilesTab(
                     modifier = Modifier
                         .weight(1f)
                         .clickable {
-                            pathInput = remoteDir
+                            pathInput = currentDir
                             showPathDialog = true
                         }
                 ) {
                     Text(
-                        text = remoteDir,
+                        text = currentDir,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         color = SurfaceColors.Foreground,
@@ -187,26 +252,54 @@ fun FilesTab(
                 }
                 ActionBtn("↻", SurfaceColors.Muted, enabled = !isBusy, onClick = onRefresh)
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (isBusy) "Arbeite..." else fileMsg,
-                fontSize = 12.sp,
-                color = if (isBusy) SurfaceColors.Yellow else SurfaceColors.Accent,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (transferProgress != null) {
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { transferProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                    color = SurfaceColors.Green,
+                    trackColor = SurfaceColors.CardSoft
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "${(transferProgress.coerceIn(0f, 1f) * 100).toInt()}% · $transferLabel",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SurfaceColors.Green,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isBusy) "Arbeite..." else fileMsg,
+                    fontSize = 12.sp,
+                    color = if (isBusy) SurfaceColors.Yellow else SurfaceColors.Accent,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Spacer(Modifier.height(8.dp))
             // Navigation & Create/Upload Row
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 ActionBtn("↑", SurfaceColors.Muted, enabled = !isBusy) { onNavigate(filesResult.parent) }
-                ActionBtn("Home", SurfaceColors.Muted, enabled = !isBusy) { onNavigate("/home/$sshUser") }
-                ActionBtn("USB", SurfaceColors.Yellow, enabled = !isBusy) { onNavigate(filesResult.mediaDir) }
+                if (isRemote) {
+                    ActionBtn("Home", SurfaceColors.Muted, enabled = !isBusy) { onNavigate("/home/$sshUser") }
+                    ActionBtn("USB", SurfaceColors.Yellow, enabled = !isBusy) { onNavigate(filesResult.mediaDir) }
+                } else {
+                    ActionBtn("Start", SurfaceColors.Muted, enabled = !isBusy) { onNavigate(activeVolume.rootPath) }
+                    ActionBtn("Downloads", SurfaceColors.Accent, enabled = !isBusy) {
+                        onNavigate("${activeVolume.rootPath}/Download")
+                    }
+                }
                 ActionBtn("+ Neu", SurfaceColors.Accent, enabled = !isBusy) {
                     createIsDir = true
                     createName = ""
                     showCreateDialog = true
                 }
-                ActionBtn("Hoch ↑", SurfaceColors.Green, Modifier.weight(1f), enabled = !isBusy, onClick = onUploadClick)
+                if (isRemote) {
+                    ActionBtn("Hoch ↑", SurfaceColors.Green, Modifier.weight(1f), enabled = !isBusy, onClick = onUploadClick)
+                }
             }
             Spacer(Modifier.height(6.dp))
             // Search, Sort, Hidden, Select-Mode Row
@@ -245,16 +338,18 @@ fun FilesTab(
             }
         }
 
-        // Clipboard Paste Banner
+        // Unified Cross-Drive Clipboard Paste Banner
         if (clipboard != null) {
             val isMove = clipboard.mode == FileClipboardMode.MOVE
             val bannerColor = if (isMove) SurfaceColors.Yellow else SurfaceColors.Green
+            val srcTag = if (clipboard.fromRemote) "Surface" else "Handy/SD"
+            val dstTag = if (isRemote) "Surface" else activeVolume.label
             val summary = if (clipboard.items.size == 1) {
                 val n = clipboard.items.first().name
-                if (isMove) "✂ Verschieben: $n" else "📋 Kopieren: $n"
+                if (isMove) "✂ $srcTag → $dstTag verschieben: $n" else "📋 $srcTag → $dstTag kopieren: $n"
             } else {
                 val count = clipboard.items.size
-                if (isMove) "✂ $count Elemente verschieben" else "📋 $count Elemente kopieren"
+                if (isMove) "✂ $count Elemente ($srcTag → $dstTag) verschieben" else "📋 $count Elemente ($srcTag → $dstTag) kopieren"
             }
             SurfaceCard(borderColor = bannerColor, backgroundColor = bannerColor.copy(alpha = 0.10f)) {
                 Text(
@@ -320,6 +415,18 @@ fun FilesTab(
                         deleteTargets = selectedEntries
                     }
                 }
+                Spacer(Modifier.height(5.dp))
+                ActionBtn(
+                    text = if (isRemote) "→ Direkt aufs Handy kopieren" else "→ Direkt aufs Surface senden",
+                    color = if (isRemote) SurfaceColors.Green else SurfaceColors.Yellow,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = selectedEntries.isNotEmpty() && !isBusy
+                ) {
+                    val items = selectedEntries
+                    selectMode = false
+                    selectedPaths = emptySet()
+                    onQuickTransferToOther(items)
+                }
             }
         }
 
@@ -332,7 +439,7 @@ fun FilesTab(
                 val isSelected = entry.path in selectedPaths
                 val borderCol = when {
                     isSelected -> SurfaceColors.Accent
-                    entry.isDir -> SurfaceColors.Yellow.copy(alpha = 0.45f)
+                    entry.isDir -> accentColor.copy(alpha = 0.45f)
                     else -> SurfaceColors.Border
                 }
                 val bgCol = if (isSelected) SurfaceColors.Accent.copy(alpha = 0.14f) else SurfaceColors.Card
@@ -387,7 +494,7 @@ fun FilesTab(
                                 text = entry.name,
                                 fontSize = 14.sp,
                                 fontWeight = if (entry.isDir) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (entry.isDir) SurfaceColors.Yellow else SurfaceColors.Foreground,
+                                color = if (entry.isDir) accentColor else SurfaceColors.Foreground,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -423,7 +530,8 @@ fun FilesTab(
                                 filesResult.error.isNotBlank() -> filesResult.error
                                 searchQuery.isNotBlank() -> "Keine Treffer für \"$searchQuery\""
                                 filesResult.items.isNotEmpty() && !showHidden -> "Nur versteckte Dateien vorhanden (.* aktivieren)"
-                                else -> "Ordner ist leer oder Surface offline."
+                                isRemote -> "Ordner ist leer oder Surface offline."
+                                else -> "Ordner ist leer."
                             },
                             fontSize = 13.sp,
                             color = SurfaceColors.Muted
@@ -466,36 +574,65 @@ fun FilesTab(
 
                     Spacer(Modifier.height(4.dp))
                     if (entry.isDir) {
-                        ActionBtn("Ordner hier öffnen", SurfaceColors.Yellow, Modifier.fillMaxWidth()) {
+                        ActionBtn("Ordner hier öffnen", accentColor, Modifier.fillMaxWidth()) {
                             actionEntry = null
                             onNavigate(entry.path)
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ActionBtn("▶ Auf Surface", SurfaceColors.Green, Modifier.weight(1f)) {
-                                actionEntry = null
-                                onOpenOnSurface(entry)
+                        if (isRemote) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ActionBtn("▶ Auf Surface", SurfaceColors.Green, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onOpenOnSurface(entry)
+                                }
+                                ActionBtn("⌘ Terminal dort", SurfaceColors.Accent, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onExecuteOnSurface(entry)
+                                }
                             }
-                            ActionBtn("⌘ Terminal dort", SurfaceColors.Accent, Modifier.weight(1f)) {
-                                actionEntry = null
-                                onExecuteOnSurface(entry)
-                            }
+                        }
+                        ActionBtn(
+                            text = if (isRemote) "→ Ordner aufs Handy kopieren" else "→ Ordner aufs Surface senden",
+                            color = if (isRemote) SurfaceColors.Green else SurfaceColors.Yellow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            actionEntry = null
+                            onQuickTransferToOther(listOf(entry))
                         }
                     } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ActionBtn("▶ Auf Surface öffnen", SurfaceColors.Green, Modifier.weight(1f)) {
-                                actionEntry = null
-                                onOpenOnSurface(entry)
+                        if (isRemote) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ActionBtn("▶ Auf Surface öffnen", SurfaceColors.Green, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onOpenOnSurface(entry)
+                                }
+                                ActionBtn("⌘ Ausführen", SurfaceColors.Yellow, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onExecuteOnSurface(entry)
+                                }
                             }
-                            ActionBtn("⌘ Ausführen", SurfaceColors.Yellow, Modifier.weight(1f)) {
-                                actionEntry = null
-                                onExecuteOnSurface(entry)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ActionBtn("→ Aufs Handy", SurfaceColors.Accent, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onQuickTransferToOther(listOf(entry))
+                                }
+                                ActionBtn("Downloads", SurfaceColors.Muted) {
+                                    actionEntry = null
+                                    onDownloadFile(entry)
+                                }
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ActionBtn("▶ Auf Handy öffnen", SurfaceColors.Green, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onOpenLocally(entry)
+                                }
+                                ActionBtn("→ Aufs Surface", SurfaceColors.Yellow, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onQuickTransferToOther(listOf(entry))
+                                }
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ActionBtn("Herunterladen", SurfaceColors.Accent, Modifier.weight(1f)) {
-                                actionEntry = null
-                                onDownloadFile(entry)
-                            }
                             if (isImageFileName(entry.name)) {
                                 ActionBtn("🖼 Vorschau", SurfaceColors.Green, Modifier.weight(1f)) {
                                     actionEntry = null
@@ -587,10 +724,11 @@ fun FilesTab(
 
     // Delete Confirmation Dialog
     if (deleteTargets.isNotEmpty()) {
+        val where = if (isRemote) "auf dem Surface" else "auf ${activeVolume.label}"
         val msg = if (deleteTargets.size == 1) {
-            "\"${deleteTargets.first().name}\" wirklich endgültig auf dem Surface löschen?"
+            "\"${deleteTargets.first().name}\" wirklich endgültig $where löschen?"
         } else {
-            "${deleteTargets.size} ausgewählte Einträge wirklich endgültig auf dem Surface löschen?"
+            "${deleteTargets.size} ausgewählte Einträge wirklich endgültig $where löschen?"
         }
         AlertDialog(
             onDismissRequest = { deleteTargets = emptyList() },
@@ -675,14 +813,20 @@ fun FilesTab(
                     OutlinedTextField(
                         value = pathInput,
                         onValueChange = { pathInput = it },
-                        label = { Text("Pfad auf dem Surface") },
+                        label = { Text(if (isRemote) "Pfad auf dem Surface" else "Pfad auf ${activeVolume.label}") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        ActionBtn("/", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/" }
-                        ActionBtn("/etc", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/etc" }
-                        ActionBtn("/tmp", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/tmp" }
+                        if (isRemote) {
+                            ActionBtn("/", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/" }
+                            ActionBtn("/etc", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/etc" }
+                            ActionBtn("/tmp", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "/tmp" }
+                        } else {
+                            ActionBtn("Start", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = activeVolume.rootPath }
+                            ActionBtn("Download", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "${activeVolume.rootPath}/Download" }
+                            ActionBtn("DCIM", SurfaceColors.Muted, Modifier.weight(1f)) { pathInput = "${activeVolume.rootPath}/DCIM" }
+                        }
                     }
                 }
             },
@@ -794,9 +938,13 @@ fun FilesTab(
                 TextButton(onClick = {
                     val target = entry
                     onCloseImagePreview()
-                    onOpenOnSurface(target)
+                    if (isRemote) onOpenOnSurface(target) else onOpenLocally(target)
                 }) {
-                    Text("Auf Surface öffnen", color = SurfaceColors.Green, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isRemote) "Auf Surface öffnen" else "Auf Handy öffnen",
+                        color = SurfaceColors.Green,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {

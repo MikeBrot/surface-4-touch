@@ -48,6 +48,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import de.mikebrot.surface4touch.model.AppUpdateInfo
 import de.mikebrot.surface4touch.model.AuthPromptInfo
 import de.mikebrot.surface4touch.model.ConnectionConfig
@@ -61,8 +64,10 @@ import de.mikebrot.surface4touch.model.OmarchyMenuResult
 import de.mikebrot.surface4touch.model.RemoteFileEntry
 import de.mikebrot.surface4touch.model.RemoteFilesResult
 import de.mikebrot.surface4touch.model.ScreenDimensions
+import de.mikebrot.surface4touch.model.StorageVolumeInfo
 import de.mikebrot.surface4touch.model.TouchSettings
 import de.mikebrot.surface4touch.net.AudioStreamManager
+import de.mikebrot.surface4touch.net.LocalFileManager
 import de.mikebrot.surface4touch.net.SshManager
 import de.mikebrot.surface4touch.net.UpdateManager
 import de.mikebrot.surface4touch.ui.ActionBtn
@@ -189,12 +194,34 @@ private fun SurfaceTouchApp() {
     var dismissedAuthAddr by remember { mutableStateOf("") }
     var voiceDestination by remember { mutableStateOf("term") }
 
-    // Files tab state
+    // Files tab state (Surface + Handy internal + SD card / USB)
     var remoteDir by remember { mutableStateOf(prefs.getString("remoteDir", "/home/${config.user}") ?: "/home/${config.user}") }
+    var localVolumes by remember { mutableStateOf(LocalFileManager.listLocalVolumes(context)) }
+    var hasLocalStoragePerm by remember { mutableStateOf(LocalFileManager.hasAllFilesPermission(context)) }
+    val surfaceVolume = remember(config.user) {
+        StorageVolumeInfo(id = "surface", label = "Surface", rootPath = "/home/${config.user}", isRemote = true)
+    }
+    val allVolumes = remember(surfaceVolume, localVolumes) { listOf(surfaceVolume) + localVolumes }
+    var activeVolumeId by remember { mutableStateOf(prefs.getString("activeVolumeId", "surface") ?: "surface") }
+    val activeVolume = remember(allVolumes, activeVolumeId) {
+        allVolumes.firstOrNull { it.id == activeVolumeId } ?: surfaceVolume
+    }
+    var localDirs by remember {
+        mutableStateOf(
+            localVolumes.associate { it.id to it.rootPath }
+        )
+    }
+    val currentFileDir = if (activeVolume.isRemote) {
+        remoteDir
+    } else {
+        localDirs[activeVolume.id] ?: activeVolume.rootPath
+    }
     var filesResult by remember { mutableStateOf(RemoteFilesResult(dir = remoteDir)) }
     var fileMsg by remember { mutableStateOf("Tippen: Ordner öffnen oder Aktionen · Gedrückt halten: Mehrfachauswahl") }
     var fileClipboard by remember { mutableStateOf<FileClipboard?>(null) }
     var fileBusy by remember { mutableStateOf(false) }
+    var fileTransferProgress by remember { mutableStateOf<Float?>(null) }
+    var fileTransferLabel by remember { mutableStateOf("") }
     var textEditorEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
     var textEditorContent by remember { mutableStateOf("") }
     var imagePreviewEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
@@ -281,20 +308,53 @@ private fun SurfaceTouchApp() {
         }
     }
 
-    fun refreshFiles(dir: String = remoteDir) {
+    fun refreshFiles(
+        dir: String = currentFileDir,
+        vol: StorageVolumeInfo = activeVolume
+    ) {
         scope.launch {
-            if (!connectionEnabled) {
-                fileMsg = "Verbindung & Streaming sind ausgeschaltet"
-                return@launch
+            if (vol.isRemote) {
+                if (!connectionEnabled) {
+                    fileMsg = "Verbindung & Streaming sind ausgeschaltet"
+                    return@launch
+                }
+                if (!hasCredentials(config)) {
+                    fileMsg = "Bitte zuerst unter Status den SSH-Login speichern"
+                    return@launch
+                }
+                fileMsg = "Lade $dir..."
+                val res = ssh.listRemoteFiles(config, dir)
+                filesResult = res
+                fileMsg = if (res.ok) "${res.items.size} Einträge in ${res.dir}" else res.error
+            } else {
+                hasLocalStoragePerm = LocalFileManager.hasAllFilesPermission(context)
+                fileMsg = "Lade $dir..."
+                val res = LocalFileManager.listLocalFiles(dir, vol.rootPath)
+                filesResult = res
+                fileMsg = if (res.ok) "${res.items.size} Einträge in ${res.dir}" else res.error
             }
-            if (!hasCredentials(config)) {
-                fileMsg = "Bitte zuerst unter Status den SSH-Login speichern"
-                return@launch
+        }
+    }
+
+    // Refresh local volumes & All-Files permission when returning from Android Settings
+    DisposableEffect(context) {
+        val owner = context as? LifecycleOwner
+        if (owner == null) {
+            onDispose { }
+        } else {
+            val obs = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    val permNow = LocalFileManager.hasAllFilesPermission(context)
+                    val volsNow = LocalFileManager.listLocalVolumes(context)
+                    hasLocalStoragePerm = permNow
+                    localVolumes = volsNow
+                    if (activeTab == "files" && !activeVolume.isRemote) {
+                        refreshFiles(currentFileDir, activeVolume)
+                    }
+                }
             }
-            fileMsg = "Lade $dir..."
-            val res = ssh.listRemoteFiles(config, dir)
-            filesResult = res
-            fileMsg = if (res.ok) "${res.items.size} Einträge in ${res.dir}" else res.error
+            owner.lifecycle.addObserver(obs)
+            onDispose { owner.lifecycle.removeObserver(obs) }
         }
     }
 
@@ -550,7 +610,7 @@ private fun SurfaceTouchApp() {
                     ssh.uploadFile(config, remoteDir, fileName, ins)
                 } ?: Result.failure(IllegalStateException("Datei konnte nicht geöffnet werden"))
                 fileMsg = if (res.isSuccess) "Hochgeladen: $fileName" else "Upload-Fehler: ${res.exceptionOrNull()?.message}"
-                refreshFiles(remoteDir)
+                refreshFiles(remoteDir, surfaceVolume)
             }
         }
     }
@@ -624,7 +684,9 @@ private fun SurfaceTouchApp() {
                     ActionBtn("Files", if (activeTab == "files") SurfaceColors.Yellow else SurfaceColors.Muted, Modifier.weight(1f)) {
                         liveFullscreen = false
                         activeTab = "files"
-                        refreshFiles(remoteDir)
+                        hasLocalStoragePerm = LocalFileManager.hasAllFilesPermission(context)
+                        localVolumes = LocalFileManager.listLocalVolumes(context)
+                        refreshFiles(currentFileDir, activeVolume)
                     }
                     ActionBtn("Vibe Term", if (activeTab == "term") SurfaceColors.Accent else SurfaceColors.Muted, Modifier.weight(1f)) {
                         liveFullscreen = false
@@ -1366,26 +1428,105 @@ private fun SurfaceTouchApp() {
                 )
 
                 "files" -> FilesTab(
+                    volumes = allVolumes,
+                    activeVolume = activeVolume,
+                    hasLocalStoragePerm = hasLocalStoragePerm,
                     filesResult = filesResult,
-                    remoteDir = remoteDir,
+                    currentDir = currentFileDir,
                     fileMsg = fileMsg,
                     sshUser = config.user,
                     clipboard = fileClipboard,
                     isBusy = fileBusy,
+                    transferProgress = fileTransferProgress,
+                    transferLabel = fileTransferLabel,
                     textEditorEntry = textEditorEntry,
                     textEditorContent = textEditorContent,
                     imagePreviewEntry = imagePreviewEntry,
                     imagePreviewBytes = imagePreviewBytes,
+                    onSelectVolume = { nextVol ->
+                        activeVolumeId = nextVol.id
+                        prefs.edit().putString("activeVolumeId", nextVol.id).apply()
+                        val targetDir = if (nextVol.isRemote) {
+                            remoteDir
+                        } else {
+                            localDirs[nextVol.id] ?: nextVol.rootPath
+                        }
+                        refreshFiles(targetDir, nextVol)
+                    },
+                    onRequestStoragePermission = {
+                        LocalFileManager.openAllFilesPermissionSettings(context)
+                    },
                     onNavigate = { nextDir ->
-                        remoteDir = nextDir
-                        prefs.edit().putString("remoteDir", nextDir).apply()
-                        refreshFiles(nextDir)
+                        if (activeVolume.isRemote) {
+                            remoteDir = nextDir
+                            prefs.edit().putString("remoteDir", nextDir).apply()
+                        } else {
+                            localDirs = localDirs + (activeVolume.id to nextDir)
+                        }
+                        refreshFiles(nextDir, activeVolume)
                     },
                     onRefresh = {
-                        refreshFiles(remoteDir)
+                        localVolumes = LocalFileManager.listLocalVolumes(context)
+                        hasLocalStoragePerm = LocalFileManager.hasAllFilesPermission(context)
+                        refreshFiles(currentFileDir, activeVolume)
                     },
                     onUploadClick = {
                         uploadPicker.launch(arrayOf("*/*"))
+                    },
+                    onQuickTransferToOther = { items ->
+                        scope.launch {
+                            if (activeVolume.isRemote) {
+                                // Surface -> Handy (last active local folder or Download/Surface4Touch)
+                                if (!LocalFileManager.hasAllFilesPermission(context)) {
+                                    fileMsg = "Bitte zuerst Dateizugriff für Handy erlauben"
+                                    LocalFileManager.openAllFilesPermissionSettings(context)
+                                    return@launch
+                                }
+                                val phoneVol = localVolumes.firstOrNull()
+                                val targetLocal = phoneVol?.id?.let { localDirs[it] }
+                                    ?: "${phoneVol?.rootPath ?: "/storage/emulated/0"}/Download/Surface4Touch"
+                                fileBusy = true
+                                fileTransferProgress = 0f
+                                fileTransferLabel = "Starte Download..."
+                                val res = ssh.downloadRemoteEntriesToLocal(config, items, targetLocal) { p, lbl ->
+                                    fileTransferProgress = p
+                                    fileTransferLabel = lbl
+                                }
+                                fileTransferProgress = null
+                                fileTransferLabel = ""
+                                fileBusy = false
+                                fileMsg = if (res.isSuccess) {
+                                    "Aufs Handy kopiert (${res.getOrDefault(items.size)}): $targetLocal"
+                                } else {
+                                    "Transfer-Fehler: ${res.exceptionOrNull()?.message}"
+                                }
+                            } else {
+                                // Handy/SD -> Surface (current remoteDir)
+                                if (!connectionEnabled) {
+                                    fileMsg = "Verbindung & Streaming sind ausgeschaltet"
+                                    return@launch
+                                }
+                                if (!hasCredentials(config)) {
+                                    fileMsg = "Bitte zuerst unter Status den SSH-Login speichern"
+                                    return@launch
+                                }
+                                fileBusy = true
+                                fileTransferProgress = 0f
+                                fileTransferLabel = "Starte Upload..."
+                                val res = ssh.uploadLocalEntriesToRemote(config, items.map { it.path }, remoteDir) { p, lbl ->
+                                    fileTransferProgress = p
+                                    fileTransferLabel = lbl
+                                }
+                                fileTransferProgress = null
+                                fileTransferLabel = ""
+                                fileBusy = false
+                                fileMsg = if (res.isSuccess) {
+                                    "Aufs Surface gesendet (${res.getOrDefault(items.size)}): $remoteDir"
+                                } else {
+                                    "Upload-Fehler: ${res.exceptionOrNull()?.message}"
+                                }
+                            }
+                        }
                     },
                     onDownloadFile = { entry: RemoteFileEntry ->
                         scope.launch {
@@ -1401,19 +1542,21 @@ private fun SurfaceTouchApp() {
                         }
                     },
                     onCopyItems = { items ->
-                        fileClipboard = FileClipboard(FileClipboardMode.COPY, items)
+                        fileClipboard = FileClipboard(FileClipboardMode.COPY, items, fromRemote = activeVolume.isRemote)
+                        val src = if (activeVolume.isRemote) "Surface" else activeVolume.label
                         fileMsg = if (items.size == 1) {
-                            "${items.first().name} zum Kopieren vorgemerkt — Zielordner öffnen und einfügen"
+                            "${items.first().name} ($src) zum Kopieren vorgemerkt — Ziel-Laufwerk/Ordner öffnen und einfügen"
                         } else {
-                            "${items.size} Einträge zum Kopieren vorgemerkt — Zielordner öffnen und einfügen"
+                            "${items.size} Einträge ($src) zum Kopieren vorgemerkt — Ziel-Laufwerk/Ordner öffnen und einfügen"
                         }
                     },
                     onMoveItems = { items ->
-                        fileClipboard = FileClipboard(FileClipboardMode.MOVE, items)
+                        fileClipboard = FileClipboard(FileClipboardMode.MOVE, items, fromRemote = activeVolume.isRemote)
+                        val src = if (activeVolume.isRemote) "Surface" else activeVolume.label
                         fileMsg = if (items.size == 1) {
-                            "${items.first().name} zum Verschieben vorgemerkt — Zielordner öffnen und einfügen"
+                            "${items.first().name} ($src) zum Verschieben vorgemerkt — Ziel-Laufwerk/Ordner öffnen und einfügen"
                         } else {
-                            "${items.size} Einträge zum Verschieben vorgemerkt — Zielordner öffnen und einfügen"
+                            "${items.size} Einträge ($src) zum Verschieben vorgemerkt — Ziel-Laufwerk/Ordner öffnen und einfügen"
                         }
                     },
                     onPasteHere = {
@@ -1423,22 +1566,92 @@ private fun SurfaceTouchApp() {
                                 fileBusy = true
                                 val sources = cb.items.map { it.path }
                                 val isMove = cb.mode == FileClipboardMode.MOVE
-                                fileMsg = if (isMove) "Verschiebe nach $remoteDir..." else "Kopiere nach $remoteDir..."
-                                val res = if (isMove) {
-                                    ssh.moveRemoteEntries(config, sources, remoteDir)
-                                } else {
-                                    ssh.copyRemoteEntries(config, sources, remoteDir)
+                                val verb = if (isMove) "Verschoben" else "Kopiert"
+                                when {
+                                    cb.fromRemote && activeVolume.isRemote -> {
+                                        fileMsg = if (isMove) "Verschiebe nach $remoteDir..." else "Kopiere nach $remoteDir..."
+                                        val res = if (isMove) {
+                                            ssh.moveRemoteEntries(config, sources, remoteDir)
+                                        } else {
+                                            ssh.copyRemoteEntries(config, sources, remoteDir)
+                                        }
+                                        if (res.exitCode == 0) {
+                                            if (isMove) fileClipboard = null
+                                            fileMsg = "$verb: ${cb.items.size} Eintrag/Einträge nach $remoteDir"
+                                            refreshFiles(remoteDir, activeVolume)
+                                        } else {
+                                            val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                            fileMsg = "Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                        }
+                                    }
+                                    !cb.fromRemote && !activeVolume.isRemote -> {
+                                        fileTransferProgress = 0f
+                                        fileTransferLabel = if (isMove) "Verschiebe..." else "Kopiere..."
+                                        val res = LocalFileManager.copyOrMoveLocal(sources, currentFileDir, isMove) { p, lbl ->
+                                            fileTransferProgress = p
+                                            fileTransferLabel = lbl
+                                        }
+                                        fileTransferProgress = null
+                                        fileTransferLabel = ""
+                                        if (res.isSuccess) {
+                                            if (isMove) fileClipboard = null
+                                            fileMsg = "$verb: ${cb.items.size} Eintrag/Einträge nach $currentFileDir"
+                                            refreshFiles(currentFileDir, activeVolume)
+                                        } else {
+                                            fileMsg = "Fehler: ${res.exceptionOrNull()?.message}"
+                                        }
+                                    }
+                                    !cb.fromRemote && activeVolume.isRemote -> {
+                                        if (!connectionEnabled) {
+                                            fileMsg = "Verbindung & Streaming sind ausgeschaltet"
+                                        } else {
+                                            fileTransferProgress = 0f
+                                            fileTransferLabel = "Sende aufs Surface..."
+                                            val res = ssh.uploadLocalEntriesToRemote(config, sources, remoteDir) { p, lbl ->
+                                                fileTransferProgress = p
+                                                fileTransferLabel = lbl
+                                            }
+                                            fileTransferProgress = null
+                                            fileTransferLabel = ""
+                                            if (res.isSuccess) {
+                                                if (isMove) {
+                                                    LocalFileManager.deleteLocal(sources)
+                                                    fileClipboard = null
+                                                }
+                                                fileMsg = "$verb aufs Surface: ${cb.items.size} Eintrag/Einträge"
+                                                refreshFiles(remoteDir, activeVolume)
+                                            } else {
+                                                fileMsg = "Upload-Fehler: ${res.exceptionOrNull()?.message}"
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        // cb.fromRemote && !activeVolume.isRemote (Surface -> Handy / SD-Karte)
+                                        if (!connectionEnabled) {
+                                            fileMsg = "Verbindung & Streaming sind ausgeschaltet"
+                                        } else {
+                                            fileTransferProgress = 0f
+                                            fileTransferLabel = "Lade vom Surface..."
+                                            val res = ssh.downloadRemoteEntriesToLocal(config, cb.items, currentFileDir) { p, lbl ->
+                                                fileTransferProgress = p
+                                                fileTransferLabel = lbl
+                                            }
+                                            fileTransferProgress = null
+                                            fileTransferLabel = ""
+                                            if (res.isSuccess) {
+                                                if (isMove) {
+                                                    ssh.deleteRemoteEntries(config, sources)
+                                                    fileClipboard = null
+                                                }
+                                                fileMsg = "$verb auf ${activeVolume.label}: ${cb.items.size} Eintrag/Einträge"
+                                                refreshFiles(currentFileDir, activeVolume)
+                                            } else {
+                                                fileMsg = "Download-Fehler: ${res.exceptionOrNull()?.message}"
+                                            }
+                                        }
+                                    }
                                 }
                                 fileBusy = false
-                                if (res.exitCode == 0) {
-                                    if (isMove) fileClipboard = null
-                                    val verb = if (isMove) "Verschoben" else "Kopiert"
-                                    fileMsg = "$verb: ${cb.items.size} Eintrag/Einträge nach $remoteDir"
-                                    refreshFiles(remoteDir)
-                                } else {
-                                    val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
-                                    fileMsg = "Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
-                                }
                             }
                         }
                     },
@@ -1450,14 +1663,25 @@ private fun SurfaceTouchApp() {
                         scope.launch {
                             fileBusy = true
                             fileMsg = "Benenne ${entry.name} um..."
-                            val res = ssh.renameRemoteEntry(config, entry.path, newName)
-                            fileBusy = false
-                            if (res.exitCode == 0) {
-                                fileMsg = "Umbenannt in $newName"
-                                refreshFiles(remoteDir)
+                            if (activeVolume.isRemote) {
+                                val res = ssh.renameRemoteEntry(config, entry.path, newName)
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    fileMsg = "Umbenannt in $newName"
+                                    refreshFiles(remoteDir, activeVolume)
+                                } else {
+                                    val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                    fileMsg = "Umbenennen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                }
                             } else {
-                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
-                                fileMsg = "Umbenennen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                val res = LocalFileManager.renameLocal(entry.path, newName)
+                                fileBusy = false
+                                if (res.isSuccess) {
+                                    fileMsg = "Umbenannt in $newName"
+                                    refreshFiles(currentFileDir, activeVolume)
+                                } else {
+                                    fileMsg = "Umbenennen fehlgeschlagen: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
@@ -1465,42 +1689,75 @@ private fun SurfaceTouchApp() {
                         scope.launch {
                             fileBusy = true
                             fileMsg = "Lösche ${items.size} Eintrag/Einträge..."
-                            val res = ssh.deleteRemoteEntries(config, items.map { it.path })
-                            fileBusy = false
-                            if (res.exitCode == 0) {
-                                fileMsg = "Gelöscht: ${items.size} Eintrag/Einträge"
-                                refreshFiles(remoteDir)
+                            if (activeVolume.isRemote) {
+                                val res = ssh.deleteRemoteEntries(config, items.map { it.path })
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    fileMsg = "Gelöscht: ${items.size} Eintrag/Einträge"
+                                    refreshFiles(remoteDir, activeVolume)
+                                } else {
+                                    val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                    fileMsg = "Löschen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                }
                             } else {
-                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
-                                fileMsg = "Löschen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                val res = LocalFileManager.deleteLocal(items.map { it.path })
+                                fileBusy = false
+                                if (res.isSuccess) {
+                                    fileMsg = "Gelöscht: ${items.size} Eintrag/Einträge"
+                                    refreshFiles(currentFileDir, activeVolume)
+                                } else {
+                                    fileMsg = "Löschen fehlgeschlagen: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
                     onCreateFolder = { name ->
                         scope.launch {
                             fileBusy = true
-                            val res = ssh.createRemoteDir(config, remoteDir, name)
-                            fileBusy = false
-                            if (res.exitCode == 0) {
-                                fileMsg = "Ordner erstellt: $name"
-                                refreshFiles(remoteDir)
+                            if (activeVolume.isRemote) {
+                                val res = ssh.createRemoteDir(config, remoteDir, name)
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    fileMsg = "Ordner erstellt: $name"
+                                    refreshFiles(remoteDir, activeVolume)
+                                } else {
+                                    val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                    fileMsg = "Ordner-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                }
                             } else {
-                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
-                                fileMsg = "Ordner-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                val res = LocalFileManager.createLocalDir(currentFileDir, name)
+                                fileBusy = false
+                                if (res.isSuccess) {
+                                    fileMsg = "Ordner erstellt: $name"
+                                    refreshFiles(currentFileDir, activeVolume)
+                                } else {
+                                    fileMsg = "Ordner-Fehler: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
                     onCreateFile = { name ->
                         scope.launch {
                             fileBusy = true
-                            val res = ssh.createRemoteFile(config, remoteDir, name)
-                            fileBusy = false
-                            if (res.exitCode == 0) {
-                                fileMsg = "Datei erstellt: $name"
-                                refreshFiles(remoteDir)
+                            if (activeVolume.isRemote) {
+                                val res = ssh.createRemoteFile(config, remoteDir, name)
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    fileMsg = "Datei erstellt: $name"
+                                    refreshFiles(remoteDir, activeVolume)
+                                } else {
+                                    val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                    fileMsg = "Datei-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                }
                             } else {
-                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
-                                fileMsg = "Datei-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                val res = LocalFileManager.createLocalFile(currentFileDir, name)
+                                fileBusy = false
+                                if (res.isSuccess) {
+                                    fileMsg = "Datei erstellt: $name"
+                                    refreshFiles(currentFileDir, activeVolume)
+                                } else {
+                                    fileMsg = "Datei-Fehler: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
@@ -1508,28 +1765,52 @@ private fun SurfaceTouchApp() {
                         scope.launch {
                             fileBusy = true
                             fileMsg = "Öffne ${entry.name}..."
-                            val res = ssh.readRemoteTextFile(config, entry.path)
-                            fileBusy = false
-                            if (res.exitCode == 0) {
-                                textEditorContent = res.stdout
-                                textEditorEntry = entry
-                                fileMsg = "Geöffnet: ${entry.name}"
+                            if (activeVolume.isRemote) {
+                                val res = ssh.readRemoteTextFile(config, entry.path)
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    textEditorContent = res.stdout
+                                    textEditorEntry = entry
+                                    fileMsg = "Geöffnet: ${entry.name}"
+                                } else {
+                                    fileMsg = "Lesefehler: ${res.stderr.trim().ifBlank { "Exit ${res.exitCode}" }}"
+                                }
                             } else {
-                                fileMsg = "Lesefehler: ${res.stderr.trim().ifBlank { "Exit ${res.exitCode}" }}"
+                                val res = LocalFileManager.readLocalText(entry.path)
+                                fileBusy = false
+                                if (res.isSuccess) {
+                                    textEditorContent = res.getOrDefault("")
+                                    textEditorEntry = entry
+                                    fileMsg = "Geöffnet: ${entry.name}"
+                                } else {
+                                    fileMsg = "Lesefehler: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
                     onSaveTextEditor = { entry, newContent ->
                         scope.launch {
                             fileBusy = true
-                            val res = ssh.writeRemoteTextFile(config, entry.path, newContent)
-                            fileBusy = false
-                            if (res.exitCode == 0) {
-                                textEditorEntry = null
-                                fileMsg = "Gespeichert: ${entry.name}"
-                                refreshFiles(remoteDir)
+                            if (activeVolume.isRemote) {
+                                val res = ssh.writeRemoteTextFile(config, entry.path, newContent)
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    textEditorEntry = null
+                                    fileMsg = "Gespeichert: ${entry.name}"
+                                    refreshFiles(remoteDir, activeVolume)
+                                } else {
+                                    fileMsg = "Speicherfehler: ${res.stderr.trim().ifBlank { "Exit ${res.exitCode}" }}"
+                                }
                             } else {
-                                fileMsg = "Speicherfehler: ${res.stderr.trim().ifBlank { "Exit ${res.exitCode}" }}"
+                                val res = LocalFileManager.writeLocalText(entry.path, newContent)
+                                fileBusy = false
+                                if (res.isSuccess) {
+                                    textEditorEntry = null
+                                    fileMsg = "Gespeichert: ${entry.name}"
+                                    refreshFiles(currentFileDir, activeVolume)
+                                } else {
+                                    fileMsg = "Speicherfehler: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
@@ -1540,7 +1821,11 @@ private fun SurfaceTouchApp() {
                         scope.launch {
                             fileBusy = true
                             fileMsg = "Lade Bildvorschau ${entry.name}..."
-                            val res = ssh.downloadRemoteBytes(config, entry.path)
+                            val res = if (activeVolume.isRemote) {
+                                ssh.downloadRemoteBytes(config, entry.path)
+                            } else {
+                                LocalFileManager.readLocalBytes(entry.path)
+                            }
                             fileBusy = false
                             if (res.isSuccess) {
                                 imagePreviewBytes = res.getOrNull()
@@ -1559,14 +1844,25 @@ private fun SurfaceTouchApp() {
                         scope.launch {
                             fileBusy = true
                             fileMsg = "Entpacke ${entry.name}..."
-                            val res = ssh.extractRemoteArchive(config, entry.path, remoteDir)
-                            fileBusy = false
-                            if (res.exitCode == 0) {
-                                fileMsg = "Entpackt: ${entry.name}"
-                                refreshFiles(remoteDir)
+                            if (activeVolume.isRemote) {
+                                val res = ssh.extractRemoteArchive(config, entry.path, remoteDir)
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    fileMsg = "Entpackt: ${entry.name}"
+                                    refreshFiles(remoteDir, activeVolume)
+                                } else {
+                                    val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                    fileMsg = "Entpacken fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                }
                             } else {
-                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
-                                fileMsg = "Entpacken fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                val res = LocalFileManager.extractLocalZip(entry.path, currentFileDir)
+                                fileBusy = false
+                                if (res.isSuccess) {
+                                    fileMsg = "Entpackt: ${entry.name}"
+                                    refreshFiles(currentFileDir, activeVolume)
+                                } else {
+                                    fileMsg = "Entpacken fehlgeschlagen: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
@@ -1574,15 +1870,26 @@ private fun SurfaceTouchApp() {
                         scope.launch {
                             fileBusy = true
                             fileMsg = "Erstelle ZIP $zipName..."
-                            val res = ssh.compressRemoteEntries(config, items.map { it.path }, remoteDir, zipName)
-                            fileBusy = false
-                            if (res.exitCode == 0) {
-                                val created = res.stdout.trim().ifBlank { zipName }
-                                fileMsg = "ZIP erstellt: $created"
-                                refreshFiles(remoteDir)
+                            if (activeVolume.isRemote) {
+                                val res = ssh.compressRemoteEntries(config, items.map { it.path }, remoteDir, zipName)
+                                fileBusy = false
+                                if (res.exitCode == 0) {
+                                    val created = res.stdout.trim().ifBlank { zipName }
+                                    fileMsg = "ZIP erstellt: $created"
+                                    refreshFiles(remoteDir, activeVolume)
+                                } else {
+                                    val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
+                                    fileMsg = "ZIP-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                }
                             } else {
-                                val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
-                                fileMsg = "ZIP-Fehler: ${err.ifBlank { "Exit ${res.exitCode}" }}"
+                                val res = LocalFileManager.compressLocal(items.map { it.path }, currentFileDir, zipName)
+                                fileBusy = false
+                                if (res.isSuccess) {
+                                    fileMsg = "ZIP erstellt: ${res.getOrDefault(zipName)}"
+                                    refreshFiles(currentFileDir, activeVolume)
+                                } else {
+                                    fileMsg = "ZIP-Fehler: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
@@ -1620,6 +1927,14 @@ private fun SurfaceTouchApp() {
                                 val err = (res.stderr.ifBlank { res.stdout }).trim().lines().lastOrNull().orEmpty()
                                 "Ausführen fehlgeschlagen: ${err.ifBlank { "Exit ${res.exitCode}" }}"
                             }
+                        }
+                    },
+                    onOpenLocally = { entry ->
+                        val res = LocalFileManager.openLocalFile(context, entry.path)
+                        fileMsg = if (res.isSuccess) {
+                            "Geöffnet: ${entry.name}"
+                        } else {
+                            "Öffnen fehlgeschlagen: ${res.exceptionOrNull()?.message}"
                         }
                     }
                 )

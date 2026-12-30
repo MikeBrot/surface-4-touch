@@ -30,6 +30,9 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -267,7 +270,7 @@ class SshManager {
 
     suspend fun fetchDiag(cfg: ConnectionConfig): DiagData {
         val py = """
-import json, os, subprocess
+import json, os, subprocess, time
 def run(cmd):
     try:
         return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2).stdout.strip()
@@ -279,6 +282,31 @@ def rd(path, default=""):
             return f.read().strip()
     except Exception:
         return default
+def cpu_times():
+    try:
+        parts = open("/proc/stat").readline().split()[1:]
+        vals = [int(x) for x in parts[:8]]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+        return sum(vals), idle
+    except Exception:
+        return 0, 0
+t1, i1 = cpu_times()
+time.sleep(0.15)
+t2, i2 = cpu_times()
+cpu_pct = round(((t2 - t1) - (i2 - i1)) * 100 / (t2 - t1)) if (t2 - t1) > 0 else 0
+cpu_pct = max(0, min(100, cpu_pct))
+mem_total_kb = 0
+mem_avail_kb = 0
+try:
+    for line in open("/proc/meminfo"):
+        if line.startswith("MemTotal:"):
+            mem_total_kb = int(line.split()[1])
+        elif line.startswith("MemAvailable:"):
+            mem_avail_kb = int(line.split()[1])
+except Exception:
+    pass
+ram_total_gb = round(mem_total_kb / 1048576.0, 1) if mem_total_kb > 0 else 0.0
+ram_avail_gb = round(mem_avail_kb / 1048576.0, 1) if mem_avail_kb > 0 else 0.0
 temp_c = 0
 for z in sorted(os.listdir("/sys/class/thermal")) if os.path.isdir("/sys/class/thermal") else []:
     zp = os.path.join("/sys/class/thermal", z)
@@ -313,6 +341,9 @@ adb_bridge_ok = run(["systemctl", "--user", "is-active", "surface-adb-bridge.tim
 print(json.dumps({
     "ok": True,
     "tempC": temp_c,
+    "cpuPct": cpu_pct,
+    "ramAvailGb": ram_avail_gb,
+    "ramTotalGb": ram_total_gb,
     "turboOn": nt == "0",
     "gov": gov,
     "profile": run(["powerprofilesctl", "get"]),
@@ -346,6 +377,9 @@ print(json.dumps({
             DiagData(
                 ok = j.optBoolean("ok", false),
                 tempC = j.optInt("tempC", 0),
+                cpuPct = j.optInt("cpuPct", 0),
+                ramAvailGb = j.optDouble("ramAvailGb", 0.0),
+                ramTotalGb = j.optDouble("ramTotalGb", 0.0),
                 turboOn = j.optBoolean("turboOn", false),
                 gov = j.optString("gov", ""),
                 profile = j.optString("profile", ""),
@@ -651,9 +685,43 @@ except Exception:
             "right", "double", "middle" -> button
             else -> "left"
         }
-        val payload = "{\"button\":\"$safeBtn\"}"
-        val cmd = "$ENV_PREFIX hyprctl dispatch movecursor $x $y >/dev/null 2>&1; curl -sf -m 1 -X POST -H 'Content-Type: application/json' -d '$payload' http://127.0.0.1:8798/click"
-        return exec(cfg, cmd, timeoutMs = 4000).exitCode == 0
+        val py = """
+import json, subprocess, time, urllib.request
+tx, ty, btn = $x, $y, "$safeBtn"
+def post(path, data):
+    req = urllib.request.Request(
+        "http://127.0.0.1:8798" + path,
+        json.dumps(data).encode("utf-8"),
+        {"Content-Type": "application/json"},
+    )
+    urllib.request.urlopen(req, timeout=2).read()
+def cur_pos():
+    out = subprocess.check_output(["hyprctl", "cursorpos"], text=True, timeout=2)
+    a, b = out.split(",")
+    return int(a.strip()), int(b.strip())
+try:
+    subprocess.run(["hyprctl", "dispatch", "movecursor", str(tx), str(ty)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
+except Exception:
+    pass
+try:
+    for _ in range(28):
+        cx, cy = cur_pos()
+        dx, dy = tx - cx, ty - cy
+        if abs(dx) <= 8 and abs(dy) <= 8:
+            break
+        sx = max(-48, min(48, int(dx * 0.35)))
+        sy = max(-48, min(48, int(dy * 0.35)))
+        if sx == 0 and dx != 0:
+            sx = 1 if dx > 0 else -1
+        if sy == 0 and dy != 0:
+            sy = 1 if dy > 0 else -1
+        post("/move", {"dx": sx, "dy": sy})
+        time.sleep(0.022)
+except Exception:
+    pass
+post("/click", {"button": btn})
+""".trimIndent()
+        return exec(cfg, "$ENV_PREFIX python3 -", stdin = py, timeoutMs = 6000).exitCode == 0
     }
 
     suspend fun runQuickDesktopAction(cfg: ConnectionConfig, action: String): Boolean {
@@ -888,10 +956,11 @@ print(os.path.basename(dest))
             items.sortWith(compareByDescending<RemoteFileEntry> { it.isDir }.thenBy { it.name.lowercase() })
 
             val parent = if (targetDir == "/") "/" else targetDir.trimEnd('/').substringBeforeLast('/', "").ifBlank { "/" }
-            val dfRes = exec(cfg, "df -BG / | tail -n 1 | awk '{print \$3\" \"\$2\" \"\$5}'; [ -d /run/media/\$(whoami) ] && echo /run/media/\$(whoami) || echo /run/media", timeoutMs = 4000)
+            val dfRes = exec(cfg, "df -BG / | tail -n 1 | awk '{print \$3\" \"\$2\" \"\$5\" \"\$4}'; [ -d /run/media/\$(whoami) ] && echo /run/media/\$(whoami) || echo /run/media", timeoutMs = 4000)
             var used = 0
             var total = 0
             var pct = 0
+            var freeText = ""
             var mediaDir = "/run/media"
             val lines = dfRes.stdout.trim().lines()
             if (lines.isNotEmpty()) {
@@ -900,6 +969,10 @@ print(os.path.basename(dest))
                     used = parts[0].removeSuffix("G").toIntOrNull() ?: 0
                     total = parts[1].removeSuffix("G").toIntOrNull() ?: 0
                     pct = parts[2].removeSuffix("%").toIntOrNull() ?: 0
+                    if (parts.size >= 4) {
+                        val avail = parts[3].removeSuffix("G").toIntOrNull()
+                        if (avail != null) freeText = "$avail GB frei"
+                    }
                 }
             }
             if (lines.size >= 2 && lines[1].isNotBlank()) {
@@ -913,6 +986,7 @@ print(os.path.basename(dest))
                 diskUsedGb = used,
                 diskTotalGb = total,
                 diskPct = pct,
+                diskFreeText = freeText,
                 mediaDir = mediaDir,
                 items = items
             )
@@ -1227,6 +1301,152 @@ for src in data["sources"]:
                 }
             }
         }
+
+    suspend fun uploadLocalEntriesToRemote(
+        cfg: ConnectionConfig,
+        localSources: List<String>,
+        remoteTargetDir: String,
+        onProgress: (Float, String) -> Unit
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val srcFiles = localSources.map { File(it) }.filter { it.exists() }
+            if (srcFiles.isEmpty()) error("Keine lokalen Quelldateien gefunden")
+
+            val totalBytes = srcFiles.sumOf { f ->
+                if (f.isFile) f.length().coerceAtLeast(1L)
+                else f.walkTopDown().filter { it.isFile }.sumOf { it.length().coerceAtLeast(1L) }.coerceAtLeast(1L)
+            }.coerceAtLeast(1L)
+            var doneBytes = 0L
+
+            val sess = ensureSession(cfg)
+            val sftp = sess.openChannel("sftp") as ChannelSftp
+            sftp.connect(5000)
+            try {
+                fun ensureRemoteDir(path: String) {
+                    try {
+                        val st = sftp.stat(path)
+                        if (st.isDir) return
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        sftp.mkdir(path)
+                    } catch (_: Throwable) {
+                    }
+                }
+
+                fun uploadTree(local: File, remParent: String) {
+                    val cleanParent = if (remParent == "/") "" else remParent.trimEnd('/')
+                    val remPath = "$cleanParent/${local.name}"
+                    if (local.isDirectory) {
+                        ensureRemoteDir(remPath)
+                        local.listFiles()?.forEach { child ->
+                            uploadTree(child, remPath)
+                        }
+                    } else {
+                        val buf = ByteArray(64 * 1024)
+                        FileInputStream(local).use { ins ->
+                            sftp.put(remPath).use { outs ->
+                                while (true) {
+                                    val n = ins.read(buf)
+                                    if (n <= 0) break
+                                    outs.write(buf, 0, n)
+                                    doneBytes += n
+                                    onProgress((doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f), local.name)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                var count = 0
+                for (f in srcFiles) {
+                    onProgress((doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f), f.name)
+                    uploadTree(f, remoteTargetDir)
+                    count++
+                }
+                onProgress(1f, "Fertig")
+                count
+            } finally {
+                sftp.disconnect()
+            }
+        }
+    }
+
+    suspend fun downloadRemoteEntriesToLocal(
+        cfg: ConnectionConfig,
+        remoteSources: List<RemoteFileEntry>,
+        localTargetDir: String,
+        onProgress: (Float, String) -> Unit
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (remoteSources.isEmpty()) error("Keine Auswahl")
+            val destRoot = File(localTargetDir)
+            if (!destRoot.exists() && !destRoot.mkdirs()) {
+                error("Zielordner konnte nicht erstellt werden: $localTargetDir")
+            }
+
+            val sess = ensureSession(cfg)
+            val sftp = sess.openChannel("sftp") as ChannelSftp
+            sftp.connect(5000)
+            try {
+                data class TransferFile(val remotePath: String, val localFile: File, val size: Long, val name: String)
+                val filesToGet = mutableListOf<TransferFile>()
+
+                fun collectRemote(remPath: String, isDir: Boolean, localTarget: File, name: String) {
+                    if (isDir) {
+                        localTarget.mkdirs()
+                        @Suppress("UNCHECKED_CAST")
+                        val entries = sftp.ls(remPath) as Vector<ChannelSftp.LsEntry>
+                        for (e in entries) {
+                            val fn = e.filename
+                            if (fn == "." || fn == "..") continue
+                            val childRem = if (remPath == "/") "/$fn" else "${remPath.trimEnd('/')}/$fn"
+                            collectRemote(childRem, e.attrs.isDir, File(localTarget, fn), fn)
+                        }
+                    } else {
+                        val sz = try {
+                            sftp.stat(remPath).size.coerceAtLeast(1L)
+                        } catch (_: Throwable) {
+                            1L
+                        }
+                        filesToGet.add(TransferFile(remPath, localTarget, sz, name))
+                    }
+                }
+
+                for (entry in remoteSources) {
+                    var target = File(destRoot, entry.name)
+                    if (target.exists()) {
+                        target = LocalFileManager.uniqueCopyTarget(destRoot, entry.name, entry.isDir)
+                    }
+                    collectRemote(entry.path, entry.isDir, target, entry.name)
+                }
+
+                val totalBytes = filesToGet.sumOf { it.size }.coerceAtLeast(1L)
+                var doneBytes = 0L
+                val buf = ByteArray(64 * 1024)
+
+                for (tf in filesToGet) {
+                    tf.localFile.parentFile?.mkdirs()
+                    onProgress((doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f), tf.name)
+                    sftp.get(tf.remotePath).use { ins ->
+                        FileOutputStream(tf.localFile).use { outs ->
+                            while (true) {
+                                val n = ins.read(buf)
+                                if (n <= 0) break
+                                outs.write(buf, 0, n)
+                                doneBytes += n
+                                onProgress((doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f), tf.name)
+                            }
+                        }
+                    }
+                }
+                onProgress(1f, "Fertig")
+                remoteSources.size
+            } finally {
+                sftp.disconnect()
+            }
+        }
+    }
 
     private fun probeMonitorEndpoint(ip: String, monitorPort: Int, timeoutMs: Int): Boolean {
         return try {

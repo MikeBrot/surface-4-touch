@@ -33,6 +33,9 @@ data class MonitorStatus(
 data class DiagData(
     val ok: Boolean = false,
     val tempC: Int = 0,
+    val cpuPct: Int = 0,
+    val ramAvailGb: Double = 0.0,
+    val ramTotalGb: Double = 0.0,
     val turboOn: Boolean = false,
     val gov: String = "",
     val profile: String = "",
@@ -99,9 +102,17 @@ data class RemoteFileEntry(
 
 enum class FileClipboardMode { COPY, MOVE }
 
+data class StorageVolumeInfo(
+    val id: String,
+    val label: String,
+    val rootPath: String,
+    val isRemote: Boolean
+)
+
 data class FileClipboard(
     val mode: FileClipboardMode,
-    val items: List<RemoteFileEntry>
+    val items: List<RemoteFileEntry>,
+    val fromRemote: Boolean = true
 )
 
 enum class FileSortMode { NAME, SIZE, DATE }
@@ -113,6 +124,7 @@ data class RemoteFilesResult(
     val diskUsedGb: Int = 0,
     val diskTotalGb: Int = 0,
     val diskPct: Int = 0,
+    val diskFreeText: String = "",
     val mediaDir: String = "/run/media",
     val items: List<RemoteFileEntry> = emptyList(),
     val error: String = ""
