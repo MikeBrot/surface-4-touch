@@ -419,10 +419,10 @@ object LocalFileManager {
         }
     }
 
-    suspend fun readLocalBytes(path: String, maxBytes: Long = 8L * 1024 * 1024): Result<ByteArray> = withContext(Dispatchers.IO) {
+    suspend fun readLocalBytes(path: String, maxBytes: Long = 25L * 1024 * 1024): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
             val f = File(path)
-            if (f.length() > maxBytes) error("Bild zu groß für Vorschau (> 8 MB)")
+            if (f.length() > maxBytes) error("Bild zu groß für Vorschau (> 25 MB)")
             f.readBytes()
         }
     }

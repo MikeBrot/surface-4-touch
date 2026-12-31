@@ -77,6 +77,7 @@ import de.mikebrot.surface4touch.model.StorageVolumeInfo
 import de.mikebrot.surface4touch.model.TouchSettings
 import de.mikebrot.surface4touch.net.AudioStreamManager
 import de.mikebrot.surface4touch.net.LocalFileManager
+import de.mikebrot.surface4touch.net.SftpMediaStreamServer
 import de.mikebrot.surface4touch.net.SshManager
 import de.mikebrot.surface4touch.net.SurfaceBackgroundService
 import de.mikebrot.surface4touch.net.UpdateManager
@@ -89,6 +90,7 @@ import de.mikebrot.surface4touch.ui.StatusTab
 import de.mikebrot.surface4touch.ui.SurfaceColors
 import de.mikebrot.surface4touch.ui.SurfaceTouchTheme
 import de.mikebrot.surface4touch.ui.TermTab
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -293,7 +295,7 @@ private fun SurfaceTouchApp() {
         localDirs[activeVolume.id] ?: activeVolume.rootPath
     }
     var filesResult by remember { mutableStateOf(RemoteFilesResult(dir = remoteDir)) }
-    var fileMsg by remember { mutableStateOf("Tippen: Ordner öffnen oder Aktionen · Gedrückt halten: Mehrfachauswahl") }
+    var fileMsg by remember { mutableStateOf("Tippen: Medien streamen / Ordner öffnen · ⋮ Menü · Doppeltipp frei: Kopfzeile") }
     var fileClipboard by remember { mutableStateOf<FileClipboard?>(null) }
     var fileBusy by remember { mutableStateOf(false) }
     var fileTransferProgress by remember { mutableStateOf<Float?>(null) }
@@ -302,6 +304,14 @@ private fun SurfaceTouchApp() {
     var textEditorContent by remember { mutableStateOf("") }
     var imagePreviewEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
     var imagePreviewBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var imagePreviewLoading by remember { mutableStateOf(false) }
+    var videoStreamEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
+    var videoStreamUrl by remember { mutableStateOf<String?>(null) }
+    var videoStreamMime by remember { mutableStateOf("video/mp4") }
+    val mediaStreamServer = remember(ssh) { SftpMediaStreamServer(ssh) }
+    DisposableEffect(mediaStreamServer) {
+        onDispose { mediaStreamServer.stop() }
+    }
 
     // Vibe Term state
     var agentName by remember { mutableStateOf(prefs.getString("agentName", "agy") ?: "agy") }
@@ -1846,6 +1856,10 @@ private fun SurfaceTouchApp() {
                     textEditorContent = textEditorContent,
                     imagePreviewEntry = imagePreviewEntry,
                     imagePreviewBytes = imagePreviewBytes,
+                    imagePreviewLoading = imagePreviewLoading,
+                    videoStreamEntry = videoStreamEntry,
+                    videoStreamUrl = videoStreamUrl,
+                    videoStreamMime = videoStreamMime,
                     onSelectVolume = { nextVol ->
                         activeVolumeId = nextVol.id
                         prefs.edit().putString("activeVolumeId", nextVol.id).apply()
@@ -2221,27 +2235,77 @@ private fun SurfaceTouchApp() {
                         textEditorEntry = null
                     },
                     onOpenImagePreview = { entry ->
+                        imagePreviewEntry = entry
+                        imagePreviewBytes = null
+                        imagePreviewLoading = true
+                        fileMsg = "Streame Bild ${entry.name}..."
                         scope.launch {
-                            fileBusy = true
-                            fileMsg = "Lade Bildvorschau ${entry.name}..."
                             val res = if (activeVolume.isRemote) {
                                 ssh.downloadRemoteBytes(config, entry.path)
                             } else {
                                 LocalFileManager.readLocalBytes(entry.path)
                             }
-                            fileBusy = false
-                            if (res.isSuccess) {
-                                imagePreviewBytes = res.getOrNull()
-                                imagePreviewEntry = entry
-                                fileMsg = "Vorschau: ${entry.name}"
-                            } else {
-                                fileMsg = "Vorschau-Fehler: ${res.exceptionOrNull()?.message}"
+                            if (imagePreviewEntry?.path == entry.path) {
+                                imagePreviewLoading = false
+                                if (res.isSuccess) {
+                                    imagePreviewBytes = res.getOrNull()
+                                    fileMsg = "Bild-Stream: ${entry.name}"
+                                } else {
+                                    fileMsg = "Bild-Fehler: ${res.exceptionOrNull()?.message}"
+                                }
                             }
                         }
                     },
                     onCloseImagePreview = {
                         imagePreviewEntry = null
                         imagePreviewBytes = null
+                        imagePreviewLoading = false
+                    },
+                    onStreamVideo = { entry ->
+                        scope.launch {
+                            if (activeVolume.isRemote && !connectionEnabled) {
+                                fileMsg = "Verbindung & Streaming sind ausgeschaltet"
+                                return@launch
+                            }
+                            fileMsg = "Starte Video-Stream ${entry.name}..."
+                            val streamRes = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    mediaStreamServer.registerStream(
+                                        path = entry.path,
+                                        fileName = entry.name,
+                                        isRemote = activeVolume.isRemote,
+                                        config = config,
+                                        knownSize = entry.sizeBytes
+                                    )
+                                }
+                            }
+                            if (streamRes.isSuccess) {
+                                val (url, mime) = streamRes.getOrThrow()
+                                videoStreamEntry = entry
+                                videoStreamUrl = url
+                                videoStreamMime = mime
+                                fileMsg = "Streame Video: ${entry.name}"
+                            } else {
+                                fileMsg = "Stream-Fehler: ${streamRes.exceptionOrNull()?.message}"
+                            }
+                        }
+                    },
+                    onOpenVideoExternal = { url, mime ->
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(url), mime)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Video streamen mit"))
+                            videoStreamEntry = null
+                            videoStreamUrl = null
+                        } catch (e: Exception) {
+                            fileMsg = "Kein externer Video-Player gefunden: ${e.message}"
+                        }
+                    },
+                    onCloseVideoStream = {
+                        videoStreamEntry = null
+                        videoStreamUrl = null
                     },
                     onExtractArchive = { entry ->
                         scope.launch {

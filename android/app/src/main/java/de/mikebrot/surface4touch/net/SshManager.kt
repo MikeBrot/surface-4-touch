@@ -867,10 +867,18 @@ post("/click", {"button": btn})
         return exec(cfg, script, stdin = prompt.trim(), timeoutMs = 10000)
     }
 
+    @Throws(Exception::class)
+    fun openSftpChannel(cfg: ConnectionConfig): ChannelSftp {
+        val sess = ensureSession(cfg)
+        val sftp = sess.openChannel("sftp") as ChannelSftp
+        sftp.connect(5000)
+        return sftp
+    }
+
     suspend fun downloadRemoteBytes(
         cfg: ConnectionConfig,
         remotePath: String,
-        maxBytes: Long = 8L * 1024 * 1024
+        maxBytes: Long = 25L * 1024 * 1024
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         runCatching {
             val sess = ensureSession(cfg)
@@ -879,7 +887,7 @@ post("/click", {"button": btn})
             try {
                 val attrs = sftp.stat(remotePath)
                 if (attrs.size > maxBytes) {
-                    error("Bild zu groß für Vorschau (> 8 MB)")
+                    error("Bild zu groß für Vorschau (> 25 MB)")
                 }
                 val out = ByteArrayOutputStream()
                 sftp.get(remotePath, out)
