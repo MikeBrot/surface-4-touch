@@ -1816,7 +1816,14 @@ widget "Surface Touch" {
 
         Column {
           gap: 10
-          Text { text: "PROZESSOR & ÜBERHITZUNGSSCHUTZ"; style: label; color: accent; bold: true }
+          Text { text: "PROZESSOR & THERMIK"; style: label; color: accent; bold: true }
+          Text {
+            text: diagOk
+              ? "Auslastung: ${diag.cpuPct ?? 0}% · Temp: ${tempC} °C · Takt: ${diag.cpuFreqMhz ? (diag.cpuFreqMhz >= 1000 ? round((diag.cpuFreqMhz / 10.0)) / 100.0 + ' GHz' : diag.cpuFreqMhz + ' MHz') : '—'} · Kerne: ${diag.cpuCores ?? 0}K/${diag.cpuThreads ?? 0}T"
+              : "CPU-Telemetrie wird geladen..."
+            style: small
+            color: muted
+          }
 
           Row {
             fill: width

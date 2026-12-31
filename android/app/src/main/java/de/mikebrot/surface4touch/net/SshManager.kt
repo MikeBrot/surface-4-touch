@@ -292,7 +292,7 @@ class SshManager {
 
     suspend fun fetchDiag(cfg: ConnectionConfig): DiagData {
         val py = """
-import json, os, subprocess, time
+import glob, json, os, subprocess, time
 def run(cmd):
     try:
         return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=2).stdout.strip()
@@ -317,6 +317,24 @@ time.sleep(0.15)
 t2, i2 = cpu_times()
 cpu_pct = round(((t2 - t1) - (i2 - i1)) * 100 / (t2 - t1)) if (t2 - t1) > 0 else 0
 cpu_pct = max(0, min(100, cpu_pct))
+core_freqs = []
+for p in sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq"), key=lambda s: int(s.split("/cpu")[2].split("/")[0])):
+    try:
+        khz = int(rd(p, "0") or 0)
+        if khz > 0:
+            core_freqs.append(round(khz / 1000.0))
+    except Exception:
+        pass
+cpu_freq_mhz = round(sum(core_freqs) / len(core_freqs)) if core_freqs else 0
+core_pairs = set()
+for p in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/topology/core_id"):
+    d = os.path.dirname(p)
+    try:
+        core_pairs.add((int(rd(os.path.join(d, "physical_package_id"), "0")), int(rd(p, "0"))))
+    except Exception:
+        pass
+cpu_threads = os.cpu_count() or len(core_freqs)
+cpu_cores = len(core_pairs) if core_pairs else cpu_threads
 mem_total_kb = 0
 mem_avail_kb = 0
 try:
@@ -364,6 +382,10 @@ print(json.dumps({
     "ok": True,
     "tempC": temp_c,
     "cpuPct": cpu_pct,
+    "cpuFreqMhz": cpu_freq_mhz,
+    "cpuCores": cpu_cores,
+    "cpuThreads": cpu_threads,
+    "cpuCoreFreqsMhz": core_freqs,
     "ramAvailGb": ram_avail_gb,
     "ramTotalGb": ram_total_gb,
     "turboOn": nt == "0",
@@ -396,10 +418,15 @@ print(json.dumps({
             val j = JSONObject(res.stdout.trim())
             val btArr = j.optJSONArray("btDevs") ?: JSONArray()
             val usbArr = j.optJSONArray("usbDisks") ?: JSONArray()
+            val freqArr = j.optJSONArray("cpuCoreFreqsMhz") ?: JSONArray()
             DiagData(
                 ok = j.optBoolean("ok", false),
                 tempC = j.optInt("tempC", 0),
                 cpuPct = j.optInt("cpuPct", 0),
+                cpuFreqMhz = j.optInt("cpuFreqMhz", 0),
+                cpuCores = j.optInt("cpuCores", 0),
+                cpuThreads = j.optInt("cpuThreads", 0),
+                cpuCoreFreqsMhz = List(freqArr.length()) { freqArr.optInt(it, 0) }.filter { it > 0 },
                 ramAvailGb = j.optDouble("ramAvailGb", 0.0),
                 ramTotalGb = j.optDouble("ramTotalGb", 0.0),
                 turboOn = j.optBoolean("turboOn", false),

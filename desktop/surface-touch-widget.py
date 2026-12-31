@@ -3,6 +3,7 @@
 Surface Pro 4 Touch, CPU & Wireless Control Widget for Omarchy / Arch Linux.
 Clean dark touch-friendly desktop widget with compact & expanded modes.
 """
+import glob
 import json
 import os
 import platform
@@ -58,6 +59,51 @@ def find_touch_devices():
     return devs
 
 
+_PREV_CPU_STAT = None
+
+
+def read_cpu_metrics():
+    global _PREV_CPU_STAT
+    cpu_pct = 0
+    try:
+        parts = open("/proc/stat").readline().split()[1:]
+        vals = [int(x) for x in parts[:8]]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+        tot = sum(vals)
+        if _PREV_CPU_STAT is not None:
+            dt = tot - _PREV_CPU_STAT[0]
+            di = idle - _PREV_CPU_STAT[1]
+            if dt > 0:
+                cpu_pct = max(0, min(100, round((dt - di) * 100 / dt)))
+        _PREV_CPU_STAT = (tot, idle)
+    except Exception:
+        pass
+
+    freqs = []
+    for p in sorted(
+        glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq"),
+        key=lambda s: int(s.split("/cpu")[2].split("/")[0]),
+    ):
+        try:
+            khz = int(open(p).read().strip())
+            if khz > 0:
+                freqs.append(round(khz / 1000.0))
+        except Exception:
+            pass
+    avg_mhz = round(sum(freqs) / len(freqs)) if freqs else 0
+
+    pairs = set()
+    for p in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/topology/core_id"):
+        d = os.path.dirname(p)
+        try:
+            pairs.add((int(open(os.path.join(d, "physical_package_id")).read().strip()), int(open(p).read().strip())))
+        except Exception:
+            pass
+    threads = os.cpu_count() or len(freqs)
+    cores = len(pairs) if pairs else threads
+    return cpu_pct, avg_mhz, cores, threads, freqs
+
+
 def collect_status():
     kernel = platform.release()
     is_surface = "surface" in kernel.lower()
@@ -66,6 +112,7 @@ def collect_status():
     iptsd_ok = bool(iptsd_units.strip()) or (pg_rc == 0)
     devs = find_touch_devices()
     temp_c = read_cpu_temp()
+    cpu_pct, cpu_freq_mhz, cpu_cores, cpu_threads, cpu_core_freqs = read_cpu_metrics()
     nt_path = "/sys/devices/system/cpu/intel_pstate/no_turbo"
     turbo_on = True
     try:
@@ -141,6 +188,11 @@ def collect_status():
         "touch_devs": devs,
         "touch_ok": is_surface and iptsd_ok and len(devs) > 0,
         "temp_c": temp_c,
+        "cpu_pct": cpu_pct,
+        "cpu_freq_mhz": cpu_freq_mhz,
+        "cpu_cores": cpu_cores,
+        "cpu_threads": cpu_threads,
+        "cpu_core_freqs": cpu_core_freqs,
         "turbo_on": turbo_on,
         "profile": profile or "balanced",
         "thermald_ok": thermald_ok,
@@ -376,7 +428,9 @@ class SurfaceWidgetApp(tk.Tk):
 
         # 3. CPU & Cooling
         c_cpu = self._card(self.scroll_frame)
-        tk.Label(c_cpu, text="PROZESSOR & ÜBERHITZUNGSSCHUTZ", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 6))
+        tk.Label(c_cpu, text="PROZESSOR & THERMIK", bg=CARD, fg=ACCENT, font=("Sans", 9, "bold"), anchor="w").pack(fill="x", pady=(0, 4))
+        self.lbl_cpu_live = tk.Label(c_cpu, text="CPU: lade Auslastung, Takt & Kerne...", bg=CARD, fg=FG, font=("Sans", 8), justify="left", anchor="w", wraplength=300)
+        self.lbl_cpu_live.pack(fill="x", pady=(0, 6))
         crow1 = tk.Frame(c_cpu, bg=CARD)
         crow1.pack(fill="x", pady=2)
         self._btn(crow1, "Kühl (Turbo aus)", lambda: self.run_admin(
@@ -714,7 +768,17 @@ class SurfaceWidgetApp(tk.Tk):
 
         turbo_txt = "Turbo AN" if st["turbo_on"] else "Turbo AUS"
         ac_txt = "Netzteil" if st["ac_online"] else "Akku"
-        self.lbl_sub.config(text=f"{st['kernel']} · {st['temp_c']} °C · {st['bat_pct']}% ({ac_txt}) · {st['profile']} ({turbo_txt})")
+        freq_mhz = st.get("cpu_freq_mhz", 0)
+        freq_txt = f"{freq_mhz / 1000:.2f} GHz" if freq_mhz >= 1000 else (f"{freq_mhz} MHz" if freq_mhz > 0 else "—")
+        cores = st.get("cpu_cores", 0)
+        threads = st.get("cpu_threads", 0)
+        cores_txt = f"{cores} Kerne / {threads} Threads" if (cores and threads and cores != threads) else f"{cores or threads} Kerne"
+        core_freqs = st.get("cpu_core_freqs", [])
+        cf_txt = " · ".join(f"{m / 1000:.1f}" for m in core_freqs) + " GHz" if core_freqs else "—"
+        self.lbl_sub.config(text=f"{st['temp_c']} °C · CPU {st['cpu_pct']}% ({freq_txt}) · {st['bat_pct']}% ({ac_txt})")
+        self.lbl_cpu_live.config(
+            text=f"Auslastung: {st['cpu_pct']}% · Temp: {st['temp_c']} °C · Takt: {freq_txt}\nKerne: {cores_txt} · Kerntakte: {cf_txt}\nProfil: {st['profile']} ({turbo_txt})"
+        )
 
         self.pb_bat["value"] = st["bat_pct"]
         self.lbl_bat_top.config(

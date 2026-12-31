@@ -13,7 +13,7 @@ CTL="/tmp/surface-ctl-${USER_NAME}@${HOST_IP}-${SSH_PORT}"
 ssh -i "$KEY" -p "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=2 \
     -o ControlMaster=auto -o "ControlPath=${CTL}" -o ControlPersist=300 \
     "${USER_NAME}@${HOST_IP}" 'python3 -' <<'PY' 2>/dev/null || echo '{"ok":false}'
-import json, os, subprocess
+import glob, json, os, subprocess, time
 
 def run(cmd):
     try:
@@ -27,6 +27,40 @@ def rd(path, default=""):
             return f.read().strip()
     except Exception:
         return default
+
+def cpu_times():
+    try:
+        parts = open("/proc/stat").readline().split()[1:]
+        vals = [int(x) for x in parts[:8]]
+        idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+        return sum(vals), idle
+    except Exception:
+        return 0, 0
+
+t1, i1 = cpu_times()
+time.sleep(0.15)
+t2, i2 = cpu_times()
+cpu_pct = max(0, min(100, round(((t2 - t1) - (i2 - i1)) * 100 / (t2 - t1)))) if (t2 - t1) > 0 else 0
+
+core_freqs = []
+for p in sorted(glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq"), key=lambda s: int(s.split("/cpu")[2].split("/")[0])):
+    try:
+        khz = int(rd(p, "0") or 0)
+        if khz > 0:
+            core_freqs.append(round(khz / 1000.0))
+    except Exception:
+        pass
+cpu_freq_mhz = round(sum(core_freqs) / len(core_freqs)) if core_freqs else 0
+
+core_pairs = set()
+for p in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/topology/core_id"):
+    d = os.path.dirname(p)
+    try:
+        core_pairs.add((int(rd(os.path.join(d, "physical_package_id"), "0")), int(rd(p, "0"))))
+    except Exception:
+        pass
+cpu_threads = os.cpu_count() or len(core_freqs)
+cpu_cores = len(core_pairs) if core_pairs else cpu_threads
 
 temp_c = 0
 for z in sorted(os.listdir("/sys/class/thermal")) if os.path.isdir("/sys/class/thermal") else []:
@@ -66,6 +100,11 @@ adb_bridge_ok = run(["systemctl", "--user", "is-active", "surface-adb-bridge.tim
 print(json.dumps({
     "ok": True,
     "tempC": temp_c,
+    "cpuPct": cpu_pct,
+    "cpuFreqMhz": cpu_freq_mhz,
+    "cpuCores": cpu_cores,
+    "cpuThreads": cpu_threads,
+    "cpuCoreFreqsMhz": core_freqs,
     "turboOn": nt == "0",
     "gov": gov,
     "profile": run(["powerprofilesctl", "get"]),

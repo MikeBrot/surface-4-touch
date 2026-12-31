@@ -30,10 +30,15 @@ install_user_tools() {
   mkdir -p "$HOME/.config/systemd/user/jev-voice.service.d"
   install -m 644 "$REPO_DIR/desktop/systemd/jev-voice-surface-optimize.conf" "$HOME/.config/systemd/user/jev-voice.service.d/10-surface-optimize.conf"
 
-  # Omarchy Bar Tray-Plugin installieren, falls Omarchy-Plugin-Ordner existiert
+  # Omarchy Bar Tray-Plugin & Akku/Thermik-Plugin installieren, falls Omarchy-Plugin-Ordner existiert
   if [[ -d "$HOME/.config/omarchy/plugins" ]] || [[ -d "$HOME/.config/omarchy" ]]; then
     mkdir -p "$HOME/.config/omarchy/plugins/surface-4-touch"
     cp -r "$REPO_DIR/desktop/omarchy-plugin/"* "$HOME/.config/omarchy/plugins/surface-4-touch/"
+    if [[ -d "$REPO_DIR/desktop/omarchy-power-plugin" ]]; then
+      mkdir -p "$HOME/.config/omarchy/plugins/oparchy.power"
+      cp -r "$REPO_DIR/desktop/omarchy-power-plugin/"* "$HOME/.config/omarchy/plugins/oparchy.power/"
+      chmod +x "$HOME/.config/omarchy/plugins/oparchy.power/cpu-stats.py"
+    fi
   fi
 
   systemctl --user daemon-reload 2>/dev/null || true

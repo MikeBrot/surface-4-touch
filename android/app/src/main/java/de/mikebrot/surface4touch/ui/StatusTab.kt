@@ -300,8 +300,23 @@ fun StatusTab(
                 } else {
                     "—"
                 }
+                val freqShort = when {
+                    diag.cpuFreqMhz >= 1000 -> String.format(Locale.US, "%.2f GHz", diag.cpuFreqMhz / 1000.0)
+                    diag.cpuFreqMhz > 0 -> "${diag.cpuFreqMhz} MHz"
+                    else -> ""
+                }
+                val coresShort = when {
+                    diag.cpuCores > 0 && diag.cpuThreads > 0 && diag.cpuCores != diag.cpuThreads -> "${diag.cpuCores}K/${diag.cpuThreads}T"
+                    diag.cpuCores > 0 -> "${diag.cpuCores}K"
+                    else -> ""
+                }
+                val cpuExtra = listOf(freqShort, coresShort).filter { it.isNotEmpty() }.joinToString(" · ")
                 Text(
-                    text = "CPU ${diag.tempC} °C (${diag.cpuPct}%) · RAM $ramTxt",
+                    text = if (cpuExtra.isNotEmpty()) {
+                        "CPU ${diag.tempC} °C (${diag.cpuPct}% · $cpuExtra) · RAM $ramTxt"
+                    } else {
+                        "CPU ${diag.tempC} °C (${diag.cpuPct}%) · RAM $ramTxt"
+                    },
                     fontSize = 12.sp,
                     color = SurfaceColors.Foreground
                 )
@@ -526,14 +541,44 @@ fun StatusTab(
         }
 
         // Prozessor & Ueberhitzungsschutz (minimierbar per Tipp auf obere Leiste)
+        val cpuFreqText = when {
+            !diagOk || diag.cpuFreqMhz <= 0 -> "—"
+            diag.cpuFreqMhz >= 1000 -> String.format(Locale.US, "%.2f GHz", diag.cpuFreqMhz / 1000.0)
+            else -> "${diag.cpuFreqMhz} MHz"
+        }
+        val cpuCoresText = when {
+            !diagOk || (diag.cpuCores <= 0 && diag.cpuThreads <= 0) -> "—"
+            diag.cpuCores > 0 && diag.cpuThreads > 0 && diag.cpuCores != diag.cpuThreads -> "${diag.cpuCores} Kerne / ${diag.cpuThreads} Threads"
+            else -> "${if (diag.cpuCores > 0) diag.cpuCores else diag.cpuThreads} Kerne"
+        }
+        val cpuCoreFreqsText = if (diagOk && diag.cpuCoreFreqsMhz.isNotEmpty()) {
+            diag.cpuCoreFreqsMhz.joinToString(" · ") { mhz ->
+                String.format(Locale.US, "%.1f", mhz / 1000.0)
+            } + " GHz"
+        } else {
+            ""
+        }
         CollapsibleCard(
-            title = "PROZESSOR & ÜBERHITZUNGSSCHUTZ",
-            summary = if (diagOk) "${diag.tempC} °C · ${diag.cpuPct}% · ${diag.profile.ifBlank { "—" }}" else "—",
+            title = "PROZESSOR & THERMIK",
+            summary = if (diagOk) {
+                listOf(
+                    "${diag.tempC} °C",
+                    "${diag.cpuPct}%",
+                    if (diag.cpuFreqMhz > 0) cpuFreqText else ""
+                ).filter { it.isNotEmpty() }.joinToString(" · ")
+            } else {
+                "—"
+            },
             summaryColor = if (tempHigh) SurfaceColors.Yellow else SurfaceColors.Green,
             expanded = "cpu" !in collapsedSections,
             onToggle = { onToggleSection("cpu") }
         ) {
             InfoRow("CPU-Auslastung / Temp", if (diagOk) "${diag.cpuPct}% · ${diag.tempC} °C" else "—")
+            InfoRow("Aktuelle Taktfrequenz", cpuFreqText)
+            InfoRow("CPU-Kerne", cpuCoresText)
+            if (cpuCoreFreqsText.isNotEmpty()) {
+                InfoRow("Kerntakte", cpuCoreFreqsText)
+            }
             InfoRow(
                 "Verfügbarer RAM",
                 if (diagOk && diag.ramTotalGb > 0.0) {

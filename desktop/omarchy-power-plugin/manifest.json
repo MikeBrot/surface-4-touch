@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "oparchy.power",
+  "name": "Power & Thermals",
+  "version": "1.0.0",
+  "author": "Omarchy",
+  "description": "Battery, power profile, and system stats with fan and thermal readings",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Power & Thermals",
+    "description": "Battery, power profile, and system stats with fan and thermal readings",
+    "category": "System",
+    "allowMultiple": false
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.power"
+  }
+}
