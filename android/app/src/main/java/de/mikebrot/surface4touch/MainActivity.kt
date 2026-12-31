@@ -308,6 +308,9 @@ private fun SurfaceTouchApp() {
     var videoStreamEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
     var videoStreamUrl by remember { mutableStateOf<String?>(null) }
     var videoStreamMime by remember { mutableStateOf("video/mp4") }
+    var audioStreamEntry by remember { mutableStateOf<RemoteFileEntry?>(null) }
+    var audioStreamUrl by remember { mutableStateOf<String?>(null) }
+    var audioStreamMime by remember { mutableStateOf("audio/mpeg") }
     val mediaStreamServer = remember(ssh) { SftpMediaStreamServer(ssh) }
     DisposableEffect(mediaStreamServer) {
         onDispose { mediaStreamServer.stop() }
@@ -1860,6 +1863,9 @@ private fun SurfaceTouchApp() {
                     videoStreamEntry = videoStreamEntry,
                     videoStreamUrl = videoStreamUrl,
                     videoStreamMime = videoStreamMime,
+                    audioStreamEntry = audioStreamEntry,
+                    audioStreamUrl = audioStreamUrl,
+                    audioStreamMime = audioStreamMime,
                     onSelectVolume = { nextVol ->
                         activeVolumeId = nextVol.id
                         prefs.edit().putString("activeVolumeId", nextVol.id).apply()
@@ -2281,6 +2287,8 @@ private fun SurfaceTouchApp() {
                             }
                             if (streamRes.isSuccess) {
                                 val (url, mime) = streamRes.getOrThrow()
+                                audioStreamEntry = null
+                                audioStreamUrl = null
                                 videoStreamEntry = entry
                                 videoStreamUrl = url
                                 videoStreamMime = mime
@@ -2296,16 +2304,53 @@ private fun SurfaceTouchApp() {
                                 setDataAndType(Uri.parse(url), mime)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                            context.startActivity(Intent.createChooser(intent, "Video streamen mit"))
+                            context.startActivity(Intent.createChooser(intent, "Medien streamen mit"))
                             videoStreamEntry = null
                             videoStreamUrl = null
+                            audioStreamEntry = null
+                            audioStreamUrl = null
                         } catch (e: Exception) {
-                            fileMsg = "Kein externer Video-Player gefunden: ${e.message}"
+                            fileMsg = "Kein externer Medien-Player gefunden: ${e.message}"
                         }
                     },
                     onCloseVideoStream = {
                         videoStreamEntry = null
                         videoStreamUrl = null
+                    },
+                    onStreamAudio = { entry ->
+                        scope.launch {
+                            if (activeVolume.isRemote && !connectionEnabled) {
+                                fileMsg = "Verbindung & Streaming sind ausgeschaltet"
+                                return@launch
+                            }
+                            fileMsg = "Starte Audio-Stream ${entry.name}..."
+                            val streamRes = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    mediaStreamServer.registerStream(
+                                        path = entry.path,
+                                        fileName = entry.name,
+                                        isRemote = activeVolume.isRemote,
+                                        config = config,
+                                        knownSize = entry.sizeBytes
+                                    )
+                                }
+                            }
+                            if (streamRes.isSuccess) {
+                                val (url, mime) = streamRes.getOrThrow()
+                                videoStreamEntry = null
+                                videoStreamUrl = null
+                                audioStreamEntry = entry
+                                audioStreamUrl = url
+                                audioStreamMime = mime
+                                fileMsg = "Streame Audio: ${entry.name}"
+                            } else {
+                                fileMsg = "Audio-Stream-Fehler: ${streamRes.exceptionOrNull()?.message}"
+                            }
+                        }
+                    },
+                    onCloseAudioStream = {
+                        audioStreamEntry = null
+                        audioStreamUrl = null
                     },
                     onExtractArchive = { entry ->
                         scope.launch {

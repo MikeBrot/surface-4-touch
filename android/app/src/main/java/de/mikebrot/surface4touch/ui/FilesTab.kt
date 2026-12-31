@@ -2,8 +2,10 @@ package de.mikebrot.surface4touch.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.net.Uri
-import android.widget.MediaController
+import android.os.Build
 import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -40,18 +43,25 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -66,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import de.mikebrot.surface4touch.model.FileClipboard
 import de.mikebrot.surface4touch.model.FileClipboardMode
 import de.mikebrot.surface4touch.model.FileSortMode
@@ -95,6 +106,9 @@ fun FilesTab(
     videoStreamEntry: RemoteFileEntry?,
     videoStreamUrl: String?,
     videoStreamMime: String,
+    audioStreamEntry: RemoteFileEntry?,
+    audioStreamUrl: String?,
+    audioStreamMime: String,
     onSelectVolume: (StorageVolumeInfo) -> Unit,
     onRequestStoragePermission: () -> Unit,
     onNavigate: (String) -> Unit,
@@ -118,6 +132,8 @@ fun FilesTab(
     onStreamVideo: (RemoteFileEntry) -> Unit,
     onOpenVideoExternal: (String, String) -> Unit,
     onCloseVideoStream: () -> Unit,
+    onStreamAudio: (RemoteFileEntry) -> Unit,
+    onCloseAudioStream: () -> Unit,
     onExtractArchive: (RemoteFileEntry) -> Unit,
     onCompressItems: (List<RemoteFileEntry>, String) -> Unit,
     onOpenOnSurface: (RemoteFileEntry) -> Unit,
@@ -509,6 +525,83 @@ fun FilesTab(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // Classic "." (current folder / refresh) and ".." (leave folder / parent) entries
+                item(key = "__nav_dot__") {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SurfaceColors.CardSoft,
+                        border = BorderStroke(1.dp, SurfaceColors.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isBusy) { onRefresh() }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(text = "📁", fontSize = 15.sp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ".",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = accentColor
+                                )
+                                Text(
+                                    text = "Aktueller Ordner · aktualisieren",
+                                    fontSize = 11.sp,
+                                    color = SurfaceColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text("↻", fontSize = 13.sp, color = SurfaceColors.Muted)
+                        }
+                    }
+                }
+                item(key = "__nav_dotdot__") {
+                    val canGoUp = filesResult.parent.isNotBlank() && filesResult.parent != currentDir
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SurfaceColors.CardSoft,
+                        border = BorderStroke(
+                            1.dp,
+                            if (canGoUp) accentColor.copy(alpha = 0.50f) else SurfaceColors.Border
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isBusy && canGoUp) { onNavigate(filesResult.parent) }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(text = "📁", fontSize = 15.sp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "..",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (canGoUp) accentColor else SurfaceColors.Muted
+                                )
+                                Text(
+                                    text = if (canGoUp) "Ordner verlassen → ${filesResult.parent}" else "Stammverzeichnis",
+                                    fontSize = 11.sp,
+                                    color = SurfaceColors.Muted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (canGoUp) {
+                                Text("↑", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accentColor)
+                            }
+                        }
+                    }
+                }
                 items(visibleItems, key = { it.path }) { entry ->
                     val isSelected = entry.path in selectedPaths
                     val borderCol = when {
@@ -535,6 +628,8 @@ fun FilesTab(
                                         onNavigate(entry.path)
                                     } else if (isVideoFileName(entry.name)) {
                                         onStreamVideo(entry)
+                                    } else if (isAudioFileName(entry.name)) {
+                                        onStreamAudio(entry)
                                     } else if (isImageFileName(entry.name)) {
                                         onOpenImagePreview(entry)
                                     } else {
@@ -567,6 +662,7 @@ fun FilesTab(
                                 val icon = when {
                                     entry.isDir -> "📁"
                                     isVideoFileName(entry.name) -> "🎬"
+                                    isAudioFileName(entry.name) -> "🎵"
                                     isImageFileName(entry.name) -> "🖼"
                                     isArchiveFileName(entry.name) -> "📦"
                                     else -> "📄"
@@ -751,6 +847,11 @@ fun FilesTab(
                                 ActionBtn("🎬 Streamen", SurfaceColors.Green, Modifier.weight(1f)) {
                                     actionEntry = null
                                     onStreamVideo(entry)
+                                }
+                            } else if (isAudioFileName(entry.name)) {
+                                ActionBtn("🎵 Streamen", SurfaceColors.Green, Modifier.weight(1f)) {
+                                    actionEntry = null
+                                    onStreamAudio(entry)
                                 }
                             } else if (isImageFileName(entry.name)) {
                                 ActionBtn("🖼 Stream / Vorschau", SurfaceColors.Green, Modifier.weight(1f)) {
@@ -1140,101 +1241,682 @@ fun FilesTab(
         }
     }
 
-    // Fullscreen Video Stream Player Dialog (SFTP HTTP Range Streaming)
+    // Fullscreen Video Stream Player with Custom Touch Overlay
     if (videoStreamEntry != null && videoStreamUrl != null) {
         val entry = videoStreamEntry
         val url = videoStreamUrl
+        val folderVideos = remember(visibleItems) {
+            visibleItems.filter { !it.isDir && isVideoFileName(it.name) }
+        }
+        val videoIdx = folderVideos.indexOfFirst { it.path == entry.path }
+
         var buffering by remember(url) { mutableStateOf(true) }
         var streamError by remember(url) { mutableStateOf<String?>(null) }
+        var showOverlay by remember(url) { mutableStateOf(true) }
+        var overlayTouchTick by remember(url) { mutableIntStateOf(0) }
+        var isPlaying by remember(url) { mutableStateOf(false) }
+        var positionMs by remember(url) { mutableLongStateOf(0L) }
+        var durationMs by remember(url) { mutableLongStateOf(0L) }
+        var isSeeking by remember(url) { mutableStateOf(false) }
+        var seekDraftMs by remember(url) { mutableFloatStateOf(0f) }
+        var isMuted by remember(url) { mutableStateOf(false) }
+        var playbackSpeed by remember(url) { mutableFloatStateOf(1.0f) }
+        var videoViewRef by remember(url) { mutableStateOf<VideoView?>(null) }
+        var mediaPlayerRef by remember(url) { mutableStateOf<MediaPlayer?>(null) }
+
+        // Poll current position while playing
+        LaunchedEffect(url, videoViewRef) {
+            while (true) {
+                val vv = videoViewRef
+                if (vv != null && !isSeeking) {
+                    try {
+                        val d = vv.duration.toLong()
+                        if (d > 0L) durationMs = d
+                        val p = vv.currentPosition.toLong()
+                        if (p >= 0L) positionMs = p
+                        isPlaying = vv.isPlaying
+                    } catch (_: Throwable) {
+                    }
+                }
+                delay(350)
+            }
+        }
+
+        // Auto-hide overlay after 3.5s while playing
+        LaunchedEffect(showOverlay, isPlaying, overlayTouchTick, isSeeking) {
+            if (showOverlay && isPlaying && !isSeeking && streamError == null) {
+                delay(3500)
+                showOverlay = false
+            }
+        }
 
         Dialog(
             onDismissRequest = onCloseVideoStream,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF07090F))
-                    .padding(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "🎬 ${entry.name}",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = SurfaceColors.Foreground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    ActionBtn("Extern", SurfaceColors.Accent) {
-                        onOpenVideoExternal(url, videoStreamMime)
-                    }
-                    ActionBtn("✕", SurfaceColors.Red, onClick = onCloseVideoStream)
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (streamError == null) {
-                        AndroidView(
-                            factory = { ctx ->
-                                VideoView(ctx).apply {
-                                    val mc = MediaController(ctx)
-                                    mc.setAnchorView(this)
-                                    setMediaController(mc)
-                                    setOnPreparedListener { mp ->
-                                        buffering = false
-                                        mp.isLooping = false
-                                        start()
-                                    }
-                                    setOnErrorListener { _, what, extra ->
-                                        buffering = false
-                                        streamError = "Codec/Format nicht direkt unterstützt ($what/$extra) — bitte \"Extern\" (z. B. VLC) nutzen."
-                                        true
-                                    }
-                                    setVideoURI(Uri.parse(url))
-                                }
-                            },
-                            update = { view ->
-                                if (view.tag != url) {
-                                    view.tag = url
-                                    buffering = true
-                                    streamError = null
-                                    view.setVideoURI(Uri.parse(url))
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
+                    .background(Color(0xFF05070C))
+                    .pointerInput(url) {
+                        detectTapGestures(
+                            onTap = {
+                                showOverlay = !showOverlay
+                                overlayTouchTick++
+                            }
                         )
                     }
-                    if (buffering && streamError == null) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator(color = SurfaceColors.Green, modifier = Modifier.size(40.dp))
-                            Text("Puffere Video-Stream...", fontSize = 13.sp, color = SurfaceColors.Foreground)
+            ) {
+                if (streamError == null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                videoViewRef = this
+                                setOnPreparedListener { mp ->
+                                    mediaPlayerRef = mp
+                                    buffering = false
+                                    durationMs = mp.duration.toLong().coerceAtLeast(0L)
+                                    val vol = if (isMuted) 0f else 1f
+                                    mp.setVolume(vol, vol)
+                                    start()
+                                    isPlaying = true
+                                }
+                                setOnInfoListener { _, what, _ ->
+                                    when (what) {
+                                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                                            buffering = true
+                                            true
+                                        }
+                                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                                            buffering = false
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                setOnCompletionListener {
+                                    isPlaying = false
+                                    showOverlay = true
+                                }
+                                setOnErrorListener { _, what, extra ->
+                                    buffering = false
+                                    showOverlay = true
+                                    streamError = "Codec/Format nicht direkt unterstützt ($what/$extra) — bitte \"Extern\" (z. B. VLC) nutzen."
+                                    true
+                                }
+                                tag = url
+                                setVideoURI(Uri.parse(url))
+                            }
+                        },
+                        update = { view ->
+                            videoViewRef = view
+                            if (view.tag != url) {
+                                view.tag = url
+                                buffering = true
+                                streamError = null
+                                view.setVideoURI(Uri.parse(url))
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize().align(Alignment.Center)
+                    )
+                }
+
+                if (buffering && streamError == null) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(color = SurfaceColors.Green, modifier = Modifier.size(42.dp))
+                        Text("Puffere Video-Stream...", fontSize = 13.sp, color = SurfaceColors.Foreground)
+                    }
+                }
+
+                streamError?.let { err ->
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(err, fontSize = 13.sp, color = SurfaceColors.Yellow)
+                        ActionBtn("▶ In externem Player streamen", SurfaceColors.Green) {
+                            onOpenVideoExternal(url, videoStreamMime)
                         }
                     }
-                    streamError?.let { err ->
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                }
+
+                // Custom Semi-Transparent Player Overlay
+                AnimatedVisibility(
+                    visible = showOverlay || streamError != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Top Gradient Bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xDD05070C), Color(0x8805070C), Color.Transparent)
+                                    )
+                                )
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(err, fontSize = 13.sp, color = SurfaceColors.Yellow)
-                            ActionBtn("▶ In externem Player streamen", SurfaceColors.Green) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "🎬 ${entry.name}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SurfaceColors.Foreground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (folderVideos.size > 1 && videoIdx >= 0) {
+                                    Text(
+                                        text = "Video ${videoIdx + 1} / ${folderVideos.size} · Stream",
+                                        fontSize = 11.sp,
+                                        color = SurfaceColors.Muted
+                                    )
+                                }
+                            }
+                            ActionBtn("Extern", SurfaceColors.Accent) {
                                 onOpenVideoExternal(url, videoStreamMime)
+                            }
+                            ActionBtn("✕", SurfaceColors.Red, onClick = onCloseVideoStream)
+                        }
+
+                        // Center Transport Controls
+                        if (streamError == null) {
+                            Row(
+                                modifier = Modifier.align(Alignment.Center),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (folderVideos.size > 1 && videoIdx >= 0) {
+                                    OverlayCircleBtn("⏮", enabled = videoIdx > 0) {
+                                        overlayTouchTick++
+                                        if (videoIdx > 0) onStreamVideo(folderVideos[videoIdx - 1])
+                                    }
+                                }
+                                OverlayCircleBtn("-10s", enabled = !buffering) {
+                                    overlayTouchTick++
+                                    videoViewRef?.let { vv ->
+                                        val target = (vv.currentPosition - 10_000).coerceAtLeast(0)
+                                        vv.seekTo(target)
+                                        positionMs = target.toLong()
+                                    }
+                                }
+                                OverlayCircleBtn(
+                                    label = if (isPlaying) "⏸" else "▶",
+                                    accent = SurfaceColors.Green,
+                                    large = true,
+                                    enabled = !buffering
+                                ) {
+                                    overlayTouchTick++
+                                    videoViewRef?.let { vv ->
+                                        if (vv.isPlaying) {
+                                            vv.pause()
+                                            isPlaying = false
+                                        } else {
+                                            vv.start()
+                                            isPlaying = true
+                                        }
+                                    }
+                                }
+                                OverlayCircleBtn("+10s", enabled = !buffering) {
+                                    overlayTouchTick++
+                                    videoViewRef?.let { vv ->
+                                        val maxPos = if (durationMs > 0L) durationMs.toInt() else vv.currentPosition + 10_000
+                                        val target = (vv.currentPosition + 10_000).coerceAtMost(maxPos)
+                                        vv.seekTo(target)
+                                        positionMs = target.toLong()
+                                    }
+                                }
+                                if (folderVideos.size > 1 && videoIdx >= 0) {
+                                    OverlayCircleBtn("⏭", enabled = videoIdx < folderVideos.lastIndex) {
+                                        overlayTouchTick++
+                                        if (videoIdx < folderVideos.lastIndex) onStreamVideo(folderVideos[videoIdx + 1])
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom Seek & Controls Bar
+                        if (streamError == null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.BottomCenter)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color(0xAA05070C), Color(0xEE05070C))
+                                        )
+                                    )
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
+                                val sliderVal = (if (isSeeking) seekDraftMs else positionMs.toFloat()).coerceIn(0f, sliderMax)
+                                Slider(
+                                    value = sliderVal,
+                                    onValueChange = {
+                                        isSeeking = true
+                                        seekDraftMs = it
+                                        overlayTouchTick++
+                                    },
+                                    onValueChangeFinished = {
+                                        val target = seekDraftMs.toInt()
+                                        videoViewRef?.seekTo(target)
+                                        positionMs = target.toLong()
+                                        isSeeking = false
+                                        overlayTouchTick++
+                                    },
+                                    valueRange = 0f..sliderMax,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = SurfaceColors.Green,
+                                        activeTrackColor = SurfaceColors.Green,
+                                        inactiveTrackColor = SurfaceColors.Border
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${formatMediaTime(if (isSeeking) seekDraftMs.toLong() else positionMs)} / ${formatMediaTime(durationMs)}",
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = SurfaceColors.Foreground
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        ActionBtn(
+                                            text = if (isMuted) "🔇 Ton aus" else "🔊 Ton",
+                                            color = if (isMuted) SurfaceColors.Red else SurfaceColors.Muted
+                                        ) {
+                                            overlayTouchTick++
+                                            isMuted = !isMuted
+                                            val v = if (isMuted) 0f else 1f
+                                            try {
+                                                mediaPlayerRef?.setVolume(v, v)
+                                            } catch (_: Throwable) {
+                                            }
+                                        }
+                                        ActionBtn(
+                                            text = "${playbackSpeed}x",
+                                            color = if (playbackSpeed != 1.0f) SurfaceColors.Accent else SurfaceColors.Muted
+                                        ) {
+                                            overlayTouchTick++
+                                            val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                                            val next = speeds[(speeds.indexOf(playbackSpeed) + 1) % speeds.size]
+                                            playbackSpeed = next
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                                try {
+                                                    mediaPlayerRef?.let { mp ->
+                                                        mp.playbackParams = mp.playbackParams.setSpeed(next)
+                                                    }
+                                                } catch (_: Throwable) {
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    // Audio / Sound Stream Player Overlay (SFTP HTTP Range Streaming via MediaPlayer)
+    if (audioStreamEntry != null && audioStreamUrl != null) {
+        val entry = audioStreamEntry
+        val url = audioStreamUrl
+        val folderAudios = remember(visibleItems) {
+            visibleItems.filter { !it.isDir && isAudioFileName(it.name) }
+        }
+        val audioIdx = folderAudios.indexOfFirst { it.path == entry.path }
+
+        var buffering by remember(url) { mutableStateOf(true) }
+        var audioError by remember(url) { mutableStateOf<String?>(null) }
+        var isPlaying by remember(url) { mutableStateOf(false) }
+        var positionMs by remember(url) { mutableLongStateOf(0L) }
+        var durationMs by remember(url) { mutableLongStateOf(0L) }
+        var isSeeking by remember(url) { mutableStateOf(false) }
+        var seekDraftMs by remember(url) { mutableFloatStateOf(0f) }
+        var isMuted by remember(url) { mutableStateOf(false) }
+        var repeatOne by remember { mutableStateOf(false) }
+        var playerRef by remember(url) { mutableStateOf<MediaPlayer?>(null) }
+
+        DisposableEffect(url) {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setOnPreparedListener { ready ->
+                    buffering = false
+                    durationMs = ready.duration.toLong().coerceAtLeast(0L)
+                    ready.isLooping = repeatOne
+                    val vol = if (isMuted) 0f else 1f
+                    ready.setVolume(vol, vol)
+                    ready.start()
+                    isPlaying = true
+                }
+                setOnCompletionListener {
+                    isPlaying = false
+                    if (!repeatOne && audioIdx >= 0 && audioIdx < folderAudios.lastIndex) {
+                        onStreamAudio(folderAudios[audioIdx + 1])
+                    }
+                }
+                setOnErrorListener { _, what, extra ->
+                    buffering = false
+                    isPlaying = false
+                    audioError = "Audio-Format nicht direkt unterstützt ($what/$extra) — bitte \"Extern\" nutzen."
+                    true
+                }
+            }
+            playerRef = mp
+            try {
+                mp.setDataSource(url)
+                mp.prepareAsync()
+            } catch (e: Exception) {
+                buffering = false
+                audioError = "Audio-Stream fehlgeschlagen: ${e.message}"
+            }
+            onDispose {
+                playerRef = null
+                try {
+                    if (mp.isPlaying) mp.stop()
+                } catch (_: Throwable) {
+                }
+                try {
+                    mp.release()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        LaunchedEffect(url, playerRef) {
+            while (true) {
+                val mp = playerRef
+                if (mp != null && !isSeeking && !buffering && audioError == null) {
+                    try {
+                        val d = mp.duration.toLong()
+                        if (d > 0L) durationMs = d
+                        val p = mp.currentPosition.toLong()
+                        if (p >= 0L) positionMs = p
+                        isPlaying = mp.isPlaying
+                    } catch (_: Throwable) {
+                    }
+                }
+                delay(300)
+            }
+        }
+
+        Dialog(
+            onDismissRequest = onCloseAudioStream,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xCC060910))
+                    .padding(18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SurfaceColors.Card,
+                    border = BorderStroke(1.5.dp, SurfaceColors.Green.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (folderAudios.size > 1 && audioIdx >= 0) {
+                                    "AUDIO-STREAM (${audioIdx + 1}/${folderAudios.size})"
+                                } else {
+                                    "AUDIO-STREAM"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SurfaceColors.Green
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ActionBtn("Extern", SurfaceColors.Accent) {
+                                    onOpenVideoExternal(url, audioStreamMime)
+                                    onCloseAudioStream()
+                                }
+                                ActionBtn("✕", SurfaceColors.Red, onClick = onCloseAudioStream)
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = SurfaceColors.Green.copy(alpha = 0.14f),
+                            border = BorderStroke(1.5.dp, SurfaceColors.Green.copy(alpha = 0.55f)),
+                            modifier = Modifier.size(74.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (buffering && audioError == null) {
+                                    CircularProgressIndicator(color = SurfaceColors.Green, modifier = Modifier.size(34.dp))
+                                } else {
+                                    Text(text = if (isPlaying) "🎵" else "🎧", fontSize = 30.sp)
+                                }
+                            }
+                        }
+
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = entry.name,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SurfaceColors.Foreground,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when {
+                                    audioError != null -> audioError!!
+                                    buffering -> "Puffere Audio-Stream..."
+                                    isPlaying -> "Wiedergabe läuft · ${entry.sizeText.ifBlank { "Stream" }}"
+                                    else -> "Pausiert · ${entry.sizeText.ifBlank { "Stream" }}"
+                                },
+                                fontSize = 12.sp,
+                                color = if (audioError != null) SurfaceColors.Yellow else SurfaceColors.Muted
+                            )
+                        }
+
+                        if (audioError == null) {
+                            val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
+                            val sliderVal = (if (isSeeking) seekDraftMs else positionMs.toFloat()).coerceIn(0f, sliderMax)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Slider(
+                                    value = sliderVal,
+                                    onValueChange = {
+                                        isSeeking = true
+                                        seekDraftMs = it
+                                    },
+                                    onValueChangeFinished = {
+                                        val target = seekDraftMs.toInt()
+                                        try {
+                                            playerRef?.seekTo(target)
+                                        } catch (_: Throwable) {
+                                        }
+                                        positionMs = target.toLong()
+                                        isSeeking = false
+                                    },
+                                    valueRange = 0f..sliderMax,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = SurfaceColors.Green,
+                                        activeTrackColor = SurfaceColors.Green,
+                                        inactiveTrackColor = SurfaceColors.Border
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = formatMediaTime(if (isSeeking) seekDraftMs.toLong() else positionMs),
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = SurfaceColors.Muted
+                                    )
+                                    Text(
+                                        text = formatMediaTime(durationMs),
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = SurfaceColors.Muted
+                                    )
+                                }
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (folderAudios.size > 1 && audioIdx >= 0) {
+                                    OverlayCircleBtn("⏮", enabled = audioIdx > 0) {
+                                        if (audioIdx > 0) onStreamAudio(folderAudios[audioIdx - 1])
+                                    }
+                                }
+                                OverlayCircleBtn("-10s", enabled = !buffering) {
+                                    playerRef?.let { mp ->
+                                        val target = (mp.currentPosition - 10_000).coerceAtLeast(0)
+                                        mp.seekTo(target)
+                                        positionMs = target.toLong()
+                                    }
+                                }
+                                OverlayCircleBtn(
+                                    label = if (isPlaying) "⏸" else "▶",
+                                    accent = SurfaceColors.Green,
+                                    large = true,
+                                    enabled = !buffering
+                                ) {
+                                    playerRef?.let { mp ->
+                                        if (mp.isPlaying) {
+                                            mp.pause()
+                                            isPlaying = false
+                                        } else {
+                                            mp.start()
+                                            isPlaying = true
+                                        }
+                                    }
+                                }
+                                OverlayCircleBtn("+10s", enabled = !buffering) {
+                                    playerRef?.let { mp ->
+                                        val maxPos = if (durationMs > 0L) durationMs.toInt() else mp.currentPosition + 10_000
+                                        val target = (mp.currentPosition + 10_000).coerceAtMost(maxPos)
+                                        mp.seekTo(target)
+                                        positionMs = target.toLong()
+                                    }
+                                }
+                                if (folderAudios.size > 1 && audioIdx >= 0) {
+                                    OverlayCircleBtn("⏭", enabled = audioIdx < folderAudios.lastIndex) {
+                                        if (audioIdx < folderAudios.lastIndex) onStreamAudio(folderAudios[audioIdx + 1])
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ActionBtn(
+                                    text = if (repeatOne) "🔁 Endlos: AN" else "🔁 Endlos: AUS",
+                                    color = if (repeatOne) SurfaceColors.Accent else SurfaceColors.Muted,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    repeatOne = !repeatOne
+                                    try {
+                                        playerRef?.isLooping = repeatOne
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                                ActionBtn(
+                                    text = if (isMuted) "🔇 Ton aus" else "🔊 Ton an",
+                                    color = if (isMuted) SurfaceColors.Red else SurfaceColors.Muted,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    isMuted = !isMuted
+                                    val v = if (isMuted) 0f else 1f
+                                    try {
+                                        playerRef?.setVolume(v, v)
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                            }
+                        } else {
+                            ActionBtn("▶ In externem Player streamen", SurfaceColors.Green, Modifier.fillMaxWidth()) {
+                                onOpenVideoExternal(url, audioStreamMime)
+                                onCloseAudioStream()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayCircleBtn(
+    label: String,
+    accent: Color = SurfaceColors.Foreground,
+    large: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (large) accent.copy(alpha = 0.25f) else Color(0xAA161E2E),
+        border = BorderStroke(if (large) 2.dp else 1.dp, if (enabled) accent.copy(alpha = 0.85f) else SurfaceColors.Border),
+        modifier = Modifier
+            .size(if (large) 62.dp else 48.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = if (large) 22.sp else 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) SurfaceColors.Foreground else SurfaceColors.Muted,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private fun formatMediaTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hrs > 0L) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+    } else {
+        String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
     }
 }
 
@@ -1266,6 +1948,14 @@ private fun isVideoFileName(name: String): Boolean {
         low.endsWith(".mov") || low.endsWith(".avi") || low.endsWith(".m4v") ||
         low.endsWith(".3gp") || low.endsWith(".ts") || low.endsWith(".m2ts") ||
         low.endsWith(".flv") || low.endsWith(".wmv")
+}
+
+private fun isAudioFileName(name: String): Boolean {
+    val low = name.lowercase()
+    return low.endsWith(".mp3") || low.endsWith(".flac") || low.endsWith(".ogg") ||
+        low.endsWith(".oga") || low.endsWith(".opus") || low.endsWith(".wav") ||
+        low.endsWith(".m4a") || low.endsWith(".aac") || low.endsWith(".wma") ||
+        low.endsWith(".mka")
 }
 
 private fun isArchiveFileName(name: String): Boolean {

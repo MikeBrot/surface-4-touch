@@ -46,23 +46,23 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           gradle assembleRelease --no-daemon --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.1.9.apk
+          cp app/build/outputs/apk/release/app-release.apk ../Surface4Touch-v2.1.10.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Surface4Touch-APK
-          path: Surface4Touch-v2.1.9.apk
+          path: Surface4Touch-v2.1.10.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v2.1.9"
+          TAG="v2.1.10"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Surface4Touch-v2.1.9.apk --clobber
+            gh release upload "$TAG" Surface4Touch-v2.1.10.apk --clobber
           else
-            gh release create "$TAG" Surface4Touch-v2.1.9.apk \
-              --title "Surface 4 Touch v2.1.9 (Android APK)" \
-              --notes "Signierte Android-APK v2.1.9: Direktes Video- & Bild-Streaming (SFTP HTTP Range-Stream inkl. Spulen & Zoom-Viewer) beim Öffnen im Files-Tab sowie Einklappen des oberen Dateimanager-Bereichs per Doppeltipp auf eine freie Fläche."
+            gh release create "$TAG" Surface4Touch-v2.1.10.apk \
+              --title "Surface 4 Touch v2.1.10 (Android APK)" \
+              --notes "Signierte Android-APK v2.1.10: Custom Video- & Audio-Player-Overlay für gestreamte Filme/Sounds (Play/Pause, -10s/+10s, Zeitleiste, Ton, Tempo, Endlos, Vorheriger/Nächster Titel) sowie klassische . und .. Einträge oben in der Ordneransicht zum Aktualisieren und Verlassen."
           fi
